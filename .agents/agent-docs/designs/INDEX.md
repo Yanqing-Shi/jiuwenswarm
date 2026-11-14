@@ -15,6 +15,8 @@ generated: true
 | 模块 |
 |---|
 | [agent-core/openjiuwen/agent_teams](#module-agent-core-openjiuwen-agent_teams) |
+| [agent-core/openjiuwen/agent_teams/harness](#module-agent-core-openjiuwen-agent_teams-harness) |
+| [agent-core/openjiuwen/core/context_engine](#module-agent-core-openjiuwen-core-context_engine) |
 | [agent_teams](#module-agent_teams) |
 | [agent_teams/workflow](#module-agent_teams-workflow) |
 | [docs](#module-docs) |
@@ -50,6 +52,25 @@ generated: true
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261120-1701-swarmchat-auto-reply](proposals/D-20261120-1701-swarmchat-auto-reply/design.md) | SwarmChat 群成员自动判断是否回复设计方案 | draft | weichenhao | messaging | 2026-11-24 |
+<a id="module-agent-core-openjiuwen-agent_teams-harness"></a>
+
+## agent-core/openjiuwen/agent_teams/harness
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261028-1704-agent-leader-context-handoff](active/D-20261028-1704-agent-leader-context-handoff/design.md) | 单智能体与团队 Leader 的最小上下文交接 | in-development | 待确认 | core | 2026-11-01 |
+
+<a id="module-agent-core-openjiuwen-core-context_engine"></a>
+
+## agent-core/openjiuwen/core/context_engine
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261028-1704-agent-leader-context-handoff](active/D-20261028-1704-agent-leader-context-handoff/design.md) | 单智能体与团队 Leader 的最小上下文交接 | in-development | 待确认 | core | 2026-11-01 |
 
 <a id="module-agent_teams"></a>
 
@@ -225,6 +246,7 @@ generated: true
 
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
+| [D-20261028-1704-agent-leader-context-handoff](active/D-20261028-1704-agent-leader-context-handoff/design.md) | 单智能体与团队 Leader 的最小上下文交接 | in-development | 待确认 | core | 2026-11-01 |
 | [D-20261103-1444-app-role-session](active/D-20261103-1444-app-role-session/design.md) | 应用角色会话的最小提示词运行配置 | in-development | kdgmpw | harness | 2026-11-03 |
 | [D-20261104-1141-npc-team-member-sessions](active/D-20261104-1141-npc-team-member-sessions/design.md) | NPC 主从会话与按需搜索工具 | in-development | kdgmpw | harness | 2026-11-04 |
 
@@ -282,6 +304,7 @@ generated: true
 
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
+| [D-20261028-1704-agent-leader-context-handoff](active/D-20261028-1704-agent-leader-context-handoff/design.md) | 单智能体与团队 Leader 的最小上下文交接 | in-development | 待确认 | core | 2026-11-01 |
 | [D-20261103-1444-app-role-session](active/D-20261103-1444-app-role-session/design.md) | 应用角色会话的最小提示词运行配置 | in-development | kdgmpw | harness | 2026-11-03 |
 | [D-20261104-1141-npc-team-member-sessions](active/D-20261104-1141-npc-team-member-sessions/design.md) | NPC 主从会话与按需搜索工具 | in-development | kdgmpw | harness | 2026-11-04 |
 
