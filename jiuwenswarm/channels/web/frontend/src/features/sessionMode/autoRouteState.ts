@@ -179,14 +179,12 @@ export function setAutoRouteModeSwitcher(switcher: ModeSwitcher | null): void {
   modeSwitcher = switcher;
 }
 
-const failureNoticeShown = new Set<string>();
-
-function noteRouterFailure(sessionId: string): void {
-  if (failureNoticeShown.has(sessionId)) return;
-  failureNoticeShown.add(sessionId);
+/** Said every time: the prompt stays unsent, and the user has to know why. */
+function noteRouterFailure(): void {
   toast.open({
     content: i18n.t('chat.autoRoute.routerUnavailable'),
-    variant: 'warning',
+    variant: 'error',
+    duration: 8,
     testId: 'app-auto-route-unavailable-toast',
   });
 }
@@ -219,8 +217,9 @@ export interface RoutePromptInput {
  * router (and, with "alert", the user) says so.
  *
  * Resolves `'run'` when the prompt may run now, in whatever mode the
- * conversation has, and `'hold'` when a needed switch did not commit: the
- * prompt must not run in the old mode.
+ * conversation has, and `'hold'` when it must not run: a needed switch did not
+ * commit, or the router gave no answer. "auto" means the router decides, so a
+ * prompt is not sent on a guess; unchecking "auto" lets it run in the current mode.
  */
 export async function routePromptBeforeRun(input: RoutePromptInput): Promise<'run' | 'hold'> {
   const { sessionId, query } = input;
@@ -244,7 +243,12 @@ export async function routePromptBeforeRun(input: RoutePromptInput): Promise<'ru
     },
     saved ? { sessionId, query, currentMode } : { query, currentMode, draftMode: input.draftMode },
   );
-  if (isRouterFailure(outcome)) noteRouterFailure(sessionId);
+  if (isRouterFailure(outcome)) {
+    // Switched off, or the prompt left, while the router was being asked.
+    if (!isAutoRouteActive() || input.stillWanted?.() === false) return 'run';
+    noteRouterFailure();
+    return 'hold';
+  }
   if (!target || !isAutoRouteActive() || input.stillWanted?.() === false) return 'run';
   // The mode changed while the router or the user was deciding; that choice stands.
   if (routeModeOfSession(sessionId) !== currentMode) return 'run';

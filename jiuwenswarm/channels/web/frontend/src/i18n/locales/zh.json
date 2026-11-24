@@ -2714,7 +2714,7 @@
       "confirmReason": "原因：{{reason}}",
       "accept": "切换到{{target}}",
       "deny": "保持{{current}}",
-      "routerUnavailable": "模式路由没有应答。恢复前提示词按当前模式执行。",
+      "routerUnavailable": "模式路由没有应答，提示词未发送。请启动路由，或取消勾选“自动”后按当前模式执行。",
       "workflowStarted": "工作流“{{name}}”已开始，共 {{turns}} 轮。每一轮的模式由模式路由选择。",
       "workflowNeedsRouter": "工作流未开始：服务端没有配置模式路由。",
       "workflowUnreadable": "无法读取地址中的工作流。",

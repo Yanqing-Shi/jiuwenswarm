@@ -36,7 +36,7 @@ When the server has a mode router configured, the chat input shows an **Auto** c
 - **Alert** appears while Auto is checked and is checked by default. With Alert on, each switch the router decides opens a confirmation: accept to switch, deny (or Esc) to keep the current mode. The prompt runs either way. With Alert off, the switch happens without asking.
 - Both boxes are one setting for all conversations, remembered in the browser.
 - The router is asked only when the conversation is idle, so it reads the result of the previous run. A prompt sent during a run waits in the queue and is routed when its turn comes. Input to a running turn is not routed: a message sent while a Team run is going, and a queued prompt pushed with "send now".
-- If the router does not answer, the prompt runs in the current mode. If a routed switch is refused (for example the conversation is still stopping), the prompt stays in the queue and the queue pauses.
+- Auto means the router decides, so a prompt is never sent on a guess. If the router does not answer (not running, too slow, an unusable answer), the prompt is not sent: in a new conversation it stays in the composer, otherwise it stays in the queue and the queue pauses, and a notice says why. Start the router and resume, or uncheck Auto to run the prompt in the current mode. The same holds when a routed switch is refused (for example the conversation is still stopping).
 - Conversations bound to an agent group, an external agent, or a scheduled task, and application role (NPC) conversations, are not routed.
 
 The router answers the `mode.route` request; the switch itself is still committed with `mode.set`. Configure the router in `config.yaml`:

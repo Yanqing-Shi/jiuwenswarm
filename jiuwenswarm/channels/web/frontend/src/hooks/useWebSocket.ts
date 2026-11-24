@@ -2299,9 +2299,9 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     const stillWanted = () => stillQueued() && !useChatStore.getState().getRuntime(sessionId)?.isProcessing;
     useChatStore.getState().setModeRoutePending(sessionId, true);
     void routePromptBeforeRun({ sessionId, query, stillWanted })
-      .catch((error): 'run' => {
-        console.warn('Mode routing failed; the prompt keeps its mode:', error);
-        return 'run';
+      .catch((error): 'hold' => {
+        console.warn('Mode routing failed; the prompt is not sent:', error);
+        return 'hold';
       })
       .then((verdict) => {
         const chat = useChatStore.getState();
@@ -2309,7 +2309,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
         // read: the prompt stays unrouted and is asked about again once that run ends.
         const routed =
           verdict === 'run' && !chat.getRuntime(sessionId)?.isProcessing && chat.markTaskRouted(sessionId, taskId);
-        // A needed switch did not commit: the prompt is not sent in the old mode.
+        // A needed switch did not commit, or the router gave no answer: the prompt is not sent.
         if (verdict === 'hold' && stillQueued()) chat.setQueuePaused(sessionId, true);
         chat.setModeRoutePending(sessionId, false);
         if (routed || !stillQueued()) drainTaskQueueIfIdle(sessionId);

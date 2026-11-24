@@ -3227,23 +3227,72 @@ test('unchecking "auto" while the pop-up is open sends the prompt in the current
   }
 });
 
-for (const code of ['ROUTER_UNAVAILABLE', 'ROUTER_BAD_ANSWER', 'BAD_REQUEST']) {
-  test(`with "auto" on, a router that gives no decision (${code}) leaves the prompt its mode`, async (context) => {
+for (const code of ['ROUTER_UNAVAILABLE', 'ROUTER_BAD_ANSWER', 'ROUTER_DISABLED']) {
+  test(`with "auto" on, a router that gives no answer (${code}) keeps the prompt unsent`, async (context) => {
     const c = await mountAutoRouted(context);
     try {
       c.queue('build a website');
       await c.endRun();
       await c.failRouter(code);
       assert.deepEqual(c.switcher.calls, []);
+      assert.equal(c.requests().length, 0, '"auto" means the router decides: nothing is sent on a guess');
+      assert.equal(c.runtime().queuePaused, true);
+      assert.equal(c.runtime().modeRoutePending, false);
+      assert.deepEqual(c.runtime().taskQueue.map((task) => [task.content, task.status, task.routed]), [
+        ['build a website', 'queued', undefined],
+      ]);
+
+      // Resuming asks the router again; once it answers, the prompt goes out.
+      act(() => c.store.setQueuePaused(c.sid, false));
+      act(() => c.api().drainTaskQueueIfIdle(c.sid));
+      await c.flush();
+      assert.equal(c.routes().length, 2);
+      await c.answerRouter('agent');
       assert.equal(c.requests().length, 1);
       assert.match(String(c.requests()[0].params.mode), /^agent/);
-      assert.equal(c.runtime().modeRoutePending, false);
       act(() => c.socket.response(c.requests()[0].id));
     } finally {
       await c.dispose();
     }
   });
 }
+
+test('with the router gone, unchecking "auto" lets the held prompt run in the current mode', async (context) => {
+  const c = await mountAutoRouted(context);
+  try {
+    c.queue('build a website');
+    await c.endRun();
+    await c.failRouter('ROUTER_UNAVAILABLE');
+    assert.equal(c.requests().length, 0);
+
+    await act(async () => autoRoute.setAutoRouteSettings({ auto: false }));
+    act(() => c.store.setQueuePaused(c.sid, false));
+    act(() => c.api().drainTaskQueueIfIdle(c.sid));
+    await c.flush();
+    assert.equal(c.routes().length, 1, 'the router is not asked again');
+    assert.equal(c.requests().length, 1);
+    assert.match(String(c.requests()[0].params.mode), /^agent/);
+    act(() => c.socket.response(c.requests()[0].id));
+  } finally {
+    await c.dispose();
+  }
+});
+
+test('with "auto" on, a conversation the router does not decide for (BAD_REQUEST) keeps its mode and is sent', async (context) => {
+  const c = await mountAutoRouted(context);
+  try {
+    c.queue('build a website');
+    await c.endRun();
+    await c.failRouter('BAD_REQUEST');
+    assert.deepEqual(c.switcher.calls, []);
+    assert.equal(c.requests().length, 1);
+    assert.match(String(c.requests()[0].params.mode), /^agent/);
+    assert.equal(c.runtime().modeRoutePending, false);
+    act(() => c.socket.response(c.requests()[0].id));
+  } finally {
+    await c.dispose();
+  }
+});
 
 test('with "auto" on, a prompt steered into the running turn is never routed', async (context) => {
   const c = await mountAutoRouted(context);

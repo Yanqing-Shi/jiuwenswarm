@@ -91,13 +91,17 @@ test('an answer without a usable route, or a refused request, is no decision', a
   assert.deepEqual([lost.status, lost.code], ['unavailable', undefined]);
 });
 
-test('only a router that was asked and gave nothing usable is reported to the user', () => {
+test('a router that should have answered and did not is a failure; a conversation it does not decide for is not', () => {
   const unavailable = (code) => ({ status: 'unavailable', code, error: codedError(code) });
-  for (const code of ['ROUTER_UNAVAILABLE', 'ROUTER_BAD_ANSWER', 'REQUEST_TIMEOUT', 'WS_DISCONNECTED', 'INTERNAL_ERROR', undefined]) {
+  // With "auto" on these hold the prompt back. A server whose router was turned off is one of them.
+  for (const code of [
+    'ROUTER_UNAVAILABLE', 'ROUTER_BAD_ANSWER', 'ROUTER_DISABLED', 'REQUEST_TIMEOUT', 'WS_DISCONNECTED', 'INTERNAL_ERROR',
+    undefined,
+  ]) {
     assert.equal(isRouterFailure(unavailable(code)), true, String(code));
   }
-  // The conversation or the server is not routed at all: nothing to report.
-  for (const code of ['ROUTER_DISABLED', 'BAD_REQUEST', 'NOT_FOUND', 'MODE_UNKNOWN', 'WS_NOT_READY']) {
+  // The conversation is not one the router decides for, or nothing can be sent at all.
+  for (const code of ['BAD_REQUEST', 'NOT_FOUND', 'MODE_UNKNOWN', 'WS_NOT_READY']) {
     assert.equal(isRouterFailure(unavailable(code)), false, code);
   }
   assert.equal(isRouterFailure({ status: 'decided', route: 'team', reason: '', confidence: null }), false);

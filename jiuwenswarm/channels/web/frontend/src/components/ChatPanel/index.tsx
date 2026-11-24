@@ -135,6 +135,11 @@ import {
   type TopicStarterVisibleSlate,
 } from '../../features/topicStarterVisibility';
 
+/** Put text into the composer of the conversation on screen (the same event an edited queue item uses). */
+function showComposerText(sessionId: string, value: string): void {
+  window.dispatchEvent(new CustomEvent('chat-input-sync', { detail: { sessionId, value } }));
+}
+
 const pluginHeaderActionStyles: WebUIStyleOverrides = {
   Button: { className: 'chat-panel-header__plugin-action shrink-0' },
   Box: { unstyled: true, className: 'flex min-w-0 items-center gap-2' },
@@ -2130,20 +2135,22 @@ export const ChatPanel = React.memo(function ChatPanel({
           draftMode: draft
             ? resolveOutgoingMode(routing, useSessionStore.getState().getRuntime(routing)?.mode)
             : undefined,
-        }).catch((error): 'run' => {
-          console.warn('Mode routing failed; the prompt keeps its mode:', error);
-          return 'run';
+        }).catch((error): 'hold' => {
+          console.warn('Mode routing failed; the prompt is not sent:', error);
+          return 'hold';
         });
         // The send below goes to the conversation on screen, which may have changed meanwhile.
         const left = useChatStore.getState().activeSessionId !== routing;
         if (verdict === 'hold' || left) {
           const store = useChatStore.getState();
           if (draft) {
-            // A draft has no queue; the text goes back to its composer.
+            // A draft has no queue; the text goes back to its composer. The composer
+            // emptied itself on submit and shows stored text only when it is told to.
             store.setInputValue(routing, content);
+            if (!left) showComposerText(routing, content);
           } else {
             store.addToTaskQueue(routing, content, mediaItems, { routed: verdict === 'run' });
-            // A needed switch did not commit: the prompt is not sent in the old mode.
+            // A needed switch did not commit, or the router gave no answer: the prompt is not sent.
             if (verdict === 'hold') store.setQueuePaused(routing, true);
           }
           endPromptSubmit(submittingSessionId);

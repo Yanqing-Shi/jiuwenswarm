@@ -333,6 +333,41 @@ design_note: 无独立 D。方案在开发会话中以计划形式与用户逐�
 | 2026-11-25 前端 | 同上；Node 22 | `tsc --noEmit`、`vite build`、`npm run test:session-mode-commit`、`test:input-area-permission-merge`、`test:session-input`、`test:chat-store-streaming`、`test:i18n-locales` | 类型检查与构建通过；35/35、137/139、120/121、15/15、6/6 | 3 项失败与变更前相同：企业版输入区锁定、组织 Owner 停止后禁用、MoA 状态路由 |
 | 2026-11-25 浏览器整轮与路由输入（替身模型） | 由新分支启动真实 Gateway 与 AgentServer，临时数据目录，`history_items: 20`；替身模型；路由替身；Playwright 无头 Chromium | 打开 `autorun` 地址跑两轮工作流，再发一次 `mode.route`；另经 WebSocket 发送 Team 提示词 A、B、C 与运行中的 D 后发 `mode.route` | 工作流：第一轮路由到 Team 并在新对话中执行，第二轮路由到 Agent、`mode.set` 成功后执行；路由收到的输入依次为 `prompt(1214)`、`prompt@team+answer@team+prompt`、`prompt@team+answer@team+prompt@agent+answer@agent+prompt`；Team 探测为 `prompt+answer+prompt+answer+prompt+steer+answer+prompt` | 未使用真实模型；替身模型不调用工具，Team 未创建成员 |
 
+## 2026-11-25 修订（三）：勾选“自动”即要求路由可用
+
+### 用户确认的决定（2026-11-25）
+
+- 勾选“自动”表示路由必须可用。路由（模型）不在时，产品不应照常运行：提示词不发送。
+- 此前（2026-11-19 的决定）“路由未启动、超时或答案不可用时，提示词按当前模式执行”作废。
+
+### 实现
+
+- `features/sessionMode/autoRouteState.ts`：`routePromptBeforeRun` 在路由失败（`isRouterFailure`）时返回 `hold` 并每次给出提示（此前返回 `run`，且每个对话只提示一次）。期间用户取消了“自动”或提示词已不在队列时仍返回 `run`。
+- `features/sessionMode/autoRoute.ts`：`ROUTER_DISABLED`（服务端的路由被关闭）从“静默”代码中移出，同样视为失败。仍然静默并按原模式发送的只有“该对话不由路由决定”（`BAD_REQUEST`、`NOT_FOUND`、`MODE_UNKNOWN`）和“当前无法发送”（`WS_NOT_READY`）。
+- `ChatPanel/index.tsx`、`hooks/useWebSocket.ts`：路由步骤抛出异常时由 `run` 改为 `hold`。
+- `hold` 的后续处理沿用既有逻辑（原用于“路由决定的切换未提交”）：新对话的文本回到输入区；已保存的对话中提示词留在队列并暂停队列。恢复队列会重新询问路由；取消“自动”后恢复则按当前模式发送。
+- 提示文案改为说明提示词未发送以及两种处理办法（中英）。
+- `ChatPanel/index.tsx`：新对话的提示词被保留时，除写回 `inputValue` 外还派发 `chat-input-sync`（与“编辑排队任务”相同的机制），让输入区重新显示文本。此前这条路径只在异常时才会走到；输入区在提交时已自行清空，只写回 `inputValue` 时文本在界面上消失（浏览器联调中发现）。附件不会恢复。
+- 服务端没有改动：`mode.route` 的失败代码不变。
+- 集成工作区同步调整：`start-router.sh` 不再在模型缺失时自动改用替身（列出缺失项后退出，`--stub` 仅供测试显式使用）；工作流文件不再包含模式，替身的 `workflow` 规则删除。
+
+### 行为说明
+
+- 没有配置路由地址时复选框不显示，手动切换与此前完全相同；本次变更只影响已勾选“自动”的情况。
+- 工作流自动执行（`autorun`）在路由配置了但不应答时：第一条提示词回到输入区并提示；120 秒后提示其余各轮未入队。
+
+### 实际执行与证据
+
+| 执行日期 / 验证范围 | 实现版本与环境 | 命令 / 复现步骤 | 实际结果 | 未覆盖项 / 失败原因 |
+| --- | --- | --- | --- | --- |
+| 2026-11-25 前端单测 | `router-related-work` 工作区（未提交时）；Node 22 | `npm run test:session-mode-commit`、`test:session-input`、`test:input-area-permission-merge`、`test:chat-store-streaming`、`test:i18n-locales` | 35/35；122/123；138/140；15/15；6/6 | 3 项失败与变更前相同：企业版输入区锁定、组织 Owner 停止后禁用、MoA 状态路由 |
+| 2026-11-25 类型检查与构建 | 同上 | `tsc --noEmit`、`vite build` | 通过 | 无 |
+| 2026-11-25 后端用例 | 同上（服务端无改动） | `pytest tests/unit_tests/runtime/test_mode_router_tasks.py tests/unit_tests/runtime/test_session_mode_route.py tests/unit_tests/runtime/test_session_mode_switch.py --no-cov -q` | 254 通过 | 无 |
+| 2026-11-25 浏览器：配置了路由地址但无应答 | 真实 Gateway 与 AgentServer，临时数据目录，替身模型；`MODE_ROUTER_URL` 指向无人监听的端口；Playwright 无头 Chromium | （一）打开 `autorun` 地址；（二）新对话中勾选“自动”，输入一条提示词并回车，随后取消“自动”再回车 | （一）页面只发出 `mode.route`，没有 `session.create` / `chat.send`，显示“路由没有应答，提示词未发送”的提示；（二）同样只发出 `mode.route`，提示出现，输入区仍是原提示词；取消“自动”后发送成功（`session.create`、`chat.send`） | 修复输入区显示之前，同样的操作后输入区为空（已修复并补了用例） |
+| 2026-11-25 浏览器：路由可用 | 同上，路由为测试替身（固定回答 team） | 打开 `autorun` 地址 | 两轮依次路由并执行 | 未使用真实路由模型 |
+
+新增与改写的用例：`tests/sessionInput.test.mjs`（路由无应答时提示词留在队列且队列暂停、恢复后重新询问并发送，三种代码各一例；取消“自动”后按当前模式发送；不由路由决定的对话照常发送），`tests/inputAreaPermissionMerge.test.mjs`（新对话被保留的提示词回到输入区），`tests/autoRoute.test.mjs`（失败代码的划分）。
+
 ## 已知遗留
 
 - “自动”只在 Web 提供。

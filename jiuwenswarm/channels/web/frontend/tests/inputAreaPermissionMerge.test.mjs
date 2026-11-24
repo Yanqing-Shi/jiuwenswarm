@@ -2319,6 +2319,31 @@ test('with "auto" on, a prompt routed for a conversation the user has left runs 
   }
 });
 
+test('with "auto" on, a held first prompt of a new conversation goes back into the composer', async () => {
+  const sessionId = 'new';
+  const chat = useChatStore.getState();
+  chat.ensureRuntime(sessionId);
+  chat.setActiveSessionId(sessionId);
+  try {
+    const shown = [];
+    const send = autoRoutedSend(sessionId, { showComposerText: (id, text) => shown.push([id, text]) });
+    const submitted = send.handleSendMessage('build a website');
+    // The composer empties itself as soon as it has handed the prompt over.
+    chat.setInputValue(sessionId, '');
+    // The router gave no answer, or a needed switch did not commit.
+    send.answerRouter('hold');
+    await submitted;
+    assert.deepEqual(send.sent, [], 'nothing is sent');
+    assert.equal(chat.getRuntime(sessionId).inputValue, 'build a website');
+    assert.deepEqual(shown, [['new', 'build a website']], 'the composer is told to show it again');
+    assert.deepEqual(chat.getRuntime(sessionId).taskQueue, [], 'a new conversation has no queue');
+    assert.deepEqual(send.settled, [false]);
+    assert.equal(chat.getRuntime(sessionId).modeRoutePending, false);
+  } finally {
+    chat.removeRuntime(sessionId);
+  }
+});
+
 test('with "auto" on, the first prompt of a new conversation is routed by the mode it would be created with', async () => {
   const sessionId = 'new';
   const chat = useChatStore.getState();

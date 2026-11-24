@@ -56,7 +56,7 @@ export interface ModeRouteInput {
 
 export type ModeRouteOutcome =
   | { status: 'decided'; route: RouteMode; reason: string; confidence: number | null }
-  /** No decision; the prompt keeps its mode. */
+  /** No decision. A router that was asked and failed holds the prompt back; see `isRouterFailure`. */
   | { status: 'unavailable'; code?: string; error: unknown };
 
 function errorCode(error: unknown): string | undefined {
@@ -94,11 +94,13 @@ export async function requestModeRoute(
 }
 
 /**
- * Refusals that say this conversation or this server is not routed at all.
- * Every other failure means the router was asked and gave nothing usable,
- * which is worth telling the user.
+ * Refusals that say this conversation is not one the router decides for (a
+ * fixed executor, an unknown mode), or that nothing can be sent right now.
+ * Every other failure means the router should have answered and did not: with
+ * "auto" on the prompt is then held back and the user is told. A server whose
+ * router was turned off is such a failure too, since "auto" still asks for it.
  */
-const QUIET_CODES = new Set(['ROUTER_DISABLED', 'BAD_REQUEST', 'NOT_FOUND', 'MODE_UNKNOWN', 'WS_NOT_READY']);
+const QUIET_CODES = new Set(['BAD_REQUEST', 'NOT_FOUND', 'MODE_UNKNOWN', 'WS_NOT_READY']);
 
 export function isRouterFailure(outcome: ModeRouteOutcome): boolean {
   return outcome.status === 'unavailable' && !(outcome.code !== undefined && QUIET_CODES.has(outcome.code));
