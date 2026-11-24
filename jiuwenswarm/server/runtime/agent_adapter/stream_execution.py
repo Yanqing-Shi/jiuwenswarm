@@ -43,6 +43,7 @@ class StreamExecutionPorts:
     append_compact_history_from_payload: Callable[..., Any]
     history_user_content: Callable[..., Any]
     history_user_extra: Callable[..., Any]
+    mark_team_round_input: Callable[..., Any]
     make_a2ui_final_chunk: Callable[..., Any]
     make_a2ui_pending_render_chunk: Callable[..., Any]
     normalize_nested_stream_chunk: Callable[..., Any]
@@ -371,7 +372,7 @@ class StreamExecutionService:
                     role="user",
                     content=ports.history_user_content(params_for_history, query),
                     timestamp=time.time(),
-                    extra=ports.history_user_extra(params_for_history),
+                    extra=ports.mark_team_round_input(ports.history_user_extra(params_for_history), session_id),
                     channel_metadata=history_channel_metadata,
                     mode=params_for_history.get("mode", "unknown"),
                 )
