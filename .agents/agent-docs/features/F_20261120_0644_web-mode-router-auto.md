@@ -368,6 +368,36 @@ design_note: 无独立 D。方案在开发会话中以计划形式与用户逐�
 
 新增与改写的用例：`tests/sessionInput.test.mjs`（路由无应答时提示词留在队列且队列暂停、恢复后重新询问并发送，三种代码各一例；取消“自动”后按当前模式发送；不由路由决定的对话照常发送），`tests/inputAreaPermissionMerge.test.mjs`（新对话被保留的提示词回到输入区），`tests/autoRoute.test.mjs`（失败代码的划分）。
 
+## 2026-11-26 修订：路由无应答时页面自行重试
+
+### 起因与决定（用户确认，2026-11-25）
+
+- 路由启动后的第一次请求较慢：真实模型的首次应答用了 3.2 秒，超过服务端 3 秒的等待，提示词被保留，用户需要手动重发。
+- 用户选择：保留“无应答则不发送”，由页面自行再问几次，仍无应答才保留提示词。服务端等待时间的默认值（3 秒）未改。
+
+### 实现
+
+- `features/sessionMode/autoRoute.ts`：新增 `requestModeRouteWithRetry`，`decideAutoRoute` 改用它。最多询问三次，第二、三次之前分别等待 1 秒和 3 秒（`MODE_ROUTE_RETRY_DELAYS_MS`）；得到决定即结束，三次都失败时返回最后一次的失败。
+- 只对“下次可能有应答”的失败重试（`isRetryableRouterFailure`）：`ROUTER_UNAVAILABLE`、请求超时、连接中断等。`ROUTER_DISABLED`（服务端没有路由地址）和 `ROUTER_BAD_ANSWER`（路由已应答，同一问题会得到同一答案）只问一次；不由路由决定的对话（静默代码）不重试，照常发送。
+- `features/sessionMode/autoRouteState.ts`：重试期间用户取消了“自动”或提示词已不在队列时停止询问（`keepTrying`），之后的处理与此前相同（按当前模式发送）。重试期间输入区一直显示“正在选择模式…”，队列不暂停；全部失败后的提示和保留方式不变。`setModeRouteRetryDelays` 仅供测试缩短等待。
+- 服务端没有改动。
+
+### 行为说明
+
+- 路由完全不在时，提示词被保留的时间推迟约 4 秒加三次请求各自的耗时（连接被拒绝时很快；服务端等待超时时每次约 3 秒，合计约 13 秒）。
+- 全部失败后的提示文案未改。
+
+### 实际执行与证据
+
+| 执行日期 / 验证范围 | 实现版本与环境 | 命令 / 复现步骤 | 实际结果 | 未覆盖项 / 失败原因 |
+| --- | --- | --- | --- | --- |
+| 2026-11-25 前端单测 | `router-related-work` 工作区（未提交时）；Node 22 | `npm run test:session-mode-commit`、`test:session-input`、`test:input-area-permission-merge`、`test:chat-store-streaming`、`test:i18n-locales` | 39/39；125/126；138/140；15/15；6/6 | 3 项失败与变更前相同：MoA 状态路由、企业版输入区锁定、组织 Owner 停止后禁用 |
+| 2026-11-25 类型检查与构建 | 同上 | `tsc --noEmit`、`npm run build` | 通过 | 无 |
+| 2026-11-25 浏览器：路由稍后启动 | 真实 Gateway 与 AgentServer，临时数据目录，替身模型；`MODE_ROUTER_URL` 指向尚无人监听的端口；Playwright 无头 Chromium | 新对话中勾选“自动”、取消“提醒”，输入提示词并回车；2 秒后启动测试替身路由 | 页面在 0 秒、1 秒、4 秒各发出一次 `mode.route`，前两次 `ROUTER_UNAVAILABLE`，第三次得到 team；随后 `session.create`、`chat.send` 按 Team 发出；期间显示“正在选择模式…” | 未使用真实路由模型 |
+| 2026-11-25 浏览器：路由始终不在 | 同上，不启动路由 | 同上 | 三次 `mode.route` 均为 `ROUTER_UNAVAILABLE`，没有 `session.create` / `chat.send`，输入区仍是原提示词 | 提示在检查时（约 18 秒后）已消失，本次未截到；提示的代码路径未改 |
+
+新增用例：`tests/autoRoute.test.mjs`（第二、三次得到决定；三次都失败；只问一次的代码；等待期间不再需要时停止；`decideAutoRoute` 使用重试后的决定），`tests/sessionInput.test.mjs`（队列中的提示词：1 秒后自行再问并在应答后发出；三次失败后保留并暂停队列；两次询问之间取消“自动”则按当前模式发出）。
+
 ## 已知遗留
 
 - “自动”只在 Web 提供。

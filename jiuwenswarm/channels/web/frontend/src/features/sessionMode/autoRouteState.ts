@@ -179,6 +179,14 @@ export function setAutoRouteModeSwitcher(switcher: ModeSwitcher | null): void {
   modeSwitcher = switcher;
 }
 
+/** Waits between attempts when the router gives no answer; null means the defaults. */
+let routeRetryDelaysMs: readonly number[] | null = null;
+
+/** For tests, which cannot wait seconds between attempts; the page itself never calls this. */
+export function setModeRouteRetryDelays(delaysMs: readonly number[] | null): void {
+  routeRetryDelaysMs = delaysMs;
+}
+
 /** Said every time: the prompt stays unsent, and the user has to know why. */
 function noteRouterFailure(): void {
   toast.open({
@@ -218,8 +226,9 @@ export interface RoutePromptInput {
  *
  * Resolves `'run'` when the prompt may run now, in whatever mode the
  * conversation has, and `'hold'` when it must not run: a needed switch did not
- * commit, or the router gave no answer. "auto" means the router decides, so a
- * prompt is not sent on a guess; unchecking "auto" lets it run in the current mode.
+ * commit, or the router gave no answer after being asked again (see
+ * `requestModeRouteWithRetry`). "auto" means the router decides, so a prompt is
+ * not sent on a guess; unchecking "auto" lets it run in the current mode.
  */
 export async function routePromptBeforeRun(input: RoutePromptInput): Promise<'run' | 'hold'> {
   const { sessionId, query } = input;
@@ -240,6 +249,11 @@ export async function routePromptBeforeRun(input: RoutePromptInput): Promise<'ru
         isAutoRouteActive() && input.stillWanted?.() !== false
           ? askModeRouteConfirmation(sessionId, confirmation)
           : Promise.resolve(false),
+      // A router that gives no answer is asked again while the prompt still waits for it.
+      retry: {
+        ...(routeRetryDelaysMs ? { delaysMs: routeRetryDelaysMs } : {}),
+        keepTrying: () => isAutoRouteActive() && input.stillWanted?.() !== false,
+      },
     },
     saved ? { sessionId, query, currentMode } : { query, currentMode, draftMode: input.draftMode },
   );

@@ -106,6 +106,55 @@ export function isRouterFailure(outcome: ModeRouteOutcome): boolean {
   return outcome.status === 'unavailable' && !(outcome.code !== undefined && QUIET_CODES.has(outcome.code));
 }
 
+/**
+ * Failures that asking again cannot change: this server has no router address,
+ * or the router did answer and the same question would get the same answer.
+ */
+const FINAL_ROUTER_CODES = new Set(['ROUTER_DISABLED', 'ROUTER_BAD_ANSWER']);
+
+/** A router that gave no answer this time and may give one when asked again. */
+export function isRetryableRouterFailure(outcome: ModeRouteOutcome): boolean {
+  return isRouterFailure(outcome)
+    && !(outcome.status === 'unavailable' && outcome.code !== undefined && FINAL_ROUTER_CODES.has(outcome.code));
+}
+
+/**
+ * Waits before the second and the third attempt. The first request after a
+ * router start is the slow one, so the second usually arrives in time.
+ */
+export const MODE_ROUTE_RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000];
+
+export interface ModeRouteRetry {
+  /** One wait per further attempt; an empty list asks once. */
+  delaysMs?: readonly number[];
+  sleep?: (ms: number) => Promise<void>;
+  /** False once nobody waits for the answer ("auto" switched off, the prompt gone): stop asking. */
+  keepTrying?: () => boolean;
+}
+
+/**
+ * Ask the router, and ask again by itself when it gave no answer. Resolves
+ * with the first decision, or with the last failure once the attempts are used
+ * up; the prompt is held back only then.
+ */
+export async function requestModeRouteWithRetry(
+  request: SessionModeRequestFn,
+  input: ModeRouteInput,
+  retry: ModeRouteRetry = {},
+): Promise<ModeRouteOutcome> {
+  const delays = retry.delaysMs ?? MODE_ROUTE_RETRY_DELAYS_MS;
+  const sleep = retry.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const wanted = () => retry.keepTrying?.() !== false;
+  let outcome = await requestModeRoute(request, input);
+  for (const delay of delays) {
+    if (!isRetryableRouterFailure(outcome) || !wanted()) break;
+    await sleep(delay);
+    if (!wanted()) break;
+    outcome = await requestModeRoute(request, input);
+  }
+  return outcome;
+}
+
 /** What follows a decision: run as is, ask the user, or switch without asking. */
 export function afterRouteDecision(input: {
   route: RouteMode;
@@ -129,6 +178,8 @@ export interface AutoRouteDeps {
   alert: () => boolean;
   /** Resolves true for Accept, false for Deny. */
   confirm: (confirmation: ModeRouteConfirmation) => Promise<boolean>;
+  /** How a router that gives no answer is asked again; the defaults when omitted. */
+  retry?: ModeRouteRetry;
 }
 
 export interface AutoRouteDecision {
@@ -142,7 +193,7 @@ export async function decideAutoRoute(
   deps: AutoRouteDeps,
   input: ModeRouteInput & { currentMode: RouteMode },
 ): Promise<AutoRouteDecision> {
-  const outcome = await requestModeRoute(deps.request, input);
+  const outcome = await requestModeRouteWithRetry(deps.request, input, deps.retry);
   if (outcome.status !== 'decided') return { target: null, outcome };
   const step = afterRouteDecision({ route: outcome.route, currentMode: input.currentMode, alert: deps.alert() });
   if (step === 'send') return { target: null, outcome };

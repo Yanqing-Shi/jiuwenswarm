@@ -3032,10 +3032,15 @@ test('team mode Stop pauses the queue instead of sending the next prompt', async
  * A mounted Session with "auto" on. `switcher` stands in for the app's
  * `mode.set` commit: it records its calls and commits unless told otherwise.
  */
-async function mountAutoRouted(context, { alert = false } = {}) {
+/**
+ * `retryDelays`: waits before further attempts when the router gives no answer.
+ * None unless a test is about them; null uses the page's own waits.
+ */
+async function mountAutoRouted(context, { alert = false, retryDelays = [] } = {}) {
   const c = await mount(context);
   const switcher = { calls: [], commits: true };
   act(() => {
+    autoRoute.setModeRouteRetryDelays(retryDelays);
     autoRoute.setModeRouterEnabled(true);
     autoRoute.setAutoRouteSettings({ auto: true, alert });
     autoRoute.setAutoRouteModeSwitcher(async (sessionId, currentMode, targetMode) => {
@@ -3066,6 +3071,7 @@ async function mountAutoRouted(context, { alert = false } = {}) {
     },
     async dispose() {
       act(() => {
+        autoRoute.setModeRouteRetryDelays(null);
         autoRoute.setAutoRouteSettings({ auto: false, alert: true });
         autoRoute.setModeRouterEnabled(false);
         autoRoute.setAutoRouteModeSwitcher(null);
@@ -3256,6 +3262,81 @@ for (const code of ['ROUTER_UNAVAILABLE', 'ROUTER_BAD_ANSWER', 'ROUTER_DISABLED'
     }
   });
 }
+
+test('a router that gives no answer is asked again by itself; the prompt goes out when it answers', async (context) => {
+  const c = await mountAutoRouted(context, { retryDelays: null });
+  try {
+    c.queue('build a website');
+    await c.endRun();
+    await c.failRouter('ROUTER_UNAVAILABLE');
+    await c.tick(999);
+    assert.equal(c.routes().length, 1);
+    await c.tick(1);
+    await c.flush();
+    assert.equal(c.routes().length, 2, 'asked a second time, one second later, without the user doing anything');
+    assert.deepEqual(c.routes()[1].params, c.routes()[0].params);
+    assert.equal(c.requests().length, 0);
+    assert.equal(c.runtime().queuePaused, false, 'still deciding: nothing is held yet');
+    assert.equal(c.runtime().modeRoutePending, true);
+
+    await c.answerRouter('team');
+    assert.deepEqual(c.switcher.calls, [[c.sid, 'agent', 'team']]);
+    assert.equal(c.requests().length, 1);
+    assert.match(String(c.requests()[0].params.mode), /^team/);
+    assert.equal(c.runtime().queuePaused, false);
+    assert.equal(c.runtime().modeRoutePending, false);
+    act(() => c.socket.response(c.requests()[0].id));
+  } finally {
+    await c.dispose();
+  }
+});
+
+test('a router that never answers is asked three times, then the prompt is held', async (context) => {
+  const c = await mountAutoRouted(context, { retryDelays: null });
+  try {
+    c.queue('build a website');
+    await c.endRun();
+    for (const [attempt, wait] of [[1, 1_000], [2, 3_000]]) {
+      assert.equal(c.routes().length, attempt);
+      await c.failRouter('ROUTER_UNAVAILABLE');
+      assert.equal(c.runtime().queuePaused, false);
+      assert.equal(c.runtime().modeRoutePending, true);
+      await c.tick(wait);
+      await c.flush();
+    }
+    assert.equal(c.routes().length, 3);
+    await c.failRouter('ROUTER_UNAVAILABLE');
+    await c.tick(60_000);
+    await c.flush();
+    assert.equal(c.routes().length, 3, 'no fourth attempt');
+    assert.equal(c.requests().length, 0);
+    assert.equal(c.runtime().queuePaused, true);
+    assert.equal(c.runtime().modeRoutePending, false);
+    assert.deepEqual(c.runtime().taskQueue.map((task) => [task.content, task.status]), [['build a website', 'queued']]);
+  } finally {
+    await c.dispose();
+  }
+});
+
+test('unchecking "auto" between attempts stops the asking and sends the prompt in the current mode', async (context) => {
+  const c = await mountAutoRouted(context, { retryDelays: null });
+  try {
+    c.queue('build a website');
+    await c.endRun();
+    await c.failRouter('ROUTER_UNAVAILABLE');
+    await c.tick(500);
+    assert.equal(c.requests().length, 0);
+    await act(async () => autoRoute.setAutoRouteSettings({ auto: false }));
+    await c.tick(500);
+    await c.flush();
+    assert.equal(c.routes().length, 1, 'the router is not asked again');
+    assert.equal(c.requests().length, 1);
+    assert.match(String(c.requests()[0].params.mode), /^agent/);
+    act(() => c.socket.response(c.requests()[0].id));
+  } finally {
+    await c.dispose();
+  }
+});
 
 test('with the router gone, unchecking "auto" lets the held prompt run in the current mode', async (context) => {
   const c = await mountAutoRouted(context);
