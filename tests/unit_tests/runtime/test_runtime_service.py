@@ -1924,6 +1924,7 @@ async def test_team_pause_fallback_is_fenced_to_snapshot_rounds(
         cancel_execution=AsyncMock(
             return_value=CancelExecutionResult(matched=1, cancelled=1, timed_out=()),
         ),
+        set_operation_admission=lambda admit: None,
     )
     publish = AsyncMock()
     runtime = AgentRuntime(
