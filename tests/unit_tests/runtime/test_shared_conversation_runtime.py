@@ -645,11 +645,14 @@ async def test_shared_refresh_failure_keeps_the_original_approval_retryable(shar
     binding = await initialize_main_conversation(h.adapter._parent_session_id)
     answer = await _interrupt(h, monkeypatch, mode=mode, kind="permission")
 
-    async def fail_read(_key):
+    async def fail_read(_key, *_version):
         raise OSError("shared storage unavailable during resume")
 
     with monkeypatch.context() as patch:
-        patch.setattr(binding.store, "read", fail_read)
+        # A context loads through read_since where the store has it.
+        for name in ("read", "read_since"):
+            if hasattr(binding.store, name):
+                patch.setattr(binding.store, name, fail_read)
         from openjiuwen.core.common.exception.errors import BaseError
 
         with pytest.raises(BaseError):
