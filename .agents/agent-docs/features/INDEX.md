@@ -20,6 +20,7 @@ generated: true
 | [docs](#module-docs) |
 | [gateway/channel_manager/web](#module-gateway-channel_manager-web) |
 | [jiuwenswarm](#module-jiuwenswarm) |
+| [jiuwenswarm/agents](#module-jiuwenswarm-agents) |
 | [jiuwenswarm/agents/harness](#module-jiuwenswarm-agents-harness) |
 | [jiuwenswarm/agents/harness/common](#module-jiuwenswarm-agents-harness-common) |
 | [jiuwenswarm/agents/harness/common/memory](#module-jiuwenswarm-agents-harness-common-memory) |
@@ -113,6 +114,14 @@ generated: true
 |---|---|---|---|---|
 | [F_20261030_2018_teammate-swarmflow-adaptation](F_20261030_2018_teammate-swarmflow-adaptation.md) | F | 集群模式teammate支持swarmflow工具（jiuwenswarm 侧适配） | @xiajing | 无独立 D：本仓侧为 teammate 接入 swarmflow 的适配与硬化，无独立设计文档。 |
 | [F_20261127_1419_enterprise-swarmflow-policy](F_20261127_1419_enterprise-swarmflow-policy.md) | F | 企业Swarmflow策略接入（expert_package_template.swarmflow） | @taoliankuan123 | 无独立 D：企业最小接入设计方案（外部文档 §4.2），仓内无独立设计文档；本文档为仓内行为契约的唯一维护位置。 |
+
+<a id="module-jiuwenswarm-agents"></a>
+
+## jiuwenswarm/agents
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261120_0644_web-mode-router-auto](F_20261120_0644_web-mode-router-auto.md) | F | Web“自动”复选框：由模式路由在每次运行前选择 Agent / Team（mode.route） | Yanqing-Shi | 无独立 D：无独立 D。方案在开发会话中以计划形式与用户逐项确认（见“用户确认的决定”），建立在 F_20261116_1710_web-session-mode-switch 的 mode.set / mode.get 之上。 |
 
 <a id="module-jiuwenswarm-agents-harness"></a>
 
@@ -262,6 +271,7 @@ generated: true
 | [F_20261126_1110_presentation-team-companion](F_20261126_1110_presentation-team-companion.md) | F | 应用形态支持 Team 会话与成员窗口 | zhanglongmin | 无独立 D：为应用形态增加 Team 会话创建、成员子窗口与队长公开回复；在既有 in-app overlay 双源架构上设计 Host/Frame 管线与成员子窗口协议，无独立设计。 |
 | [F_20261129_2306_host-plugin-panel-auto-open](F_20261129_2306_host-plugin-panel-auto-open.md) | F | 宿主主动打开右侧栏插件页签与实时阶段信号自动唤起 | kusanagima | 无独立 D：对话内经全链路源码走读后确认的小范围协议信封与前端宿主导航演进，沿用既有 F_03 / F_06 / F_08 架构扩展，无独立 D 文档。 |
 | [F_20261201_1200_todo-write-consumer-migration](F_20261201_1200_todo-write-consumer-migration.md) | F | 对齐共享 todo_write 的宿主消费链路 | MengHan18 | 无独立 D：按用户确认，将完整提交版拆为 Todo 接口迁移和提示词精简两批；本记录只描述第一批。 |
+| [F_20261120_0644_web-mode-router-auto](F_20261120_0644_web-mode-router-auto.md) | F | Web“自动”复选框：由模式路由在每次运行前选择 Agent / Team（mode.route） | Yanqing-Shi | 无独立 D：无独立 D。方案在开发会话中以计划形式与用户逐项确认（见“用户确认的决定”），建立在 F_20261116_1710_web-session-mode-switch 的 mode.set / mode.get 之上。 |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-settings"></a>
 
@@ -294,6 +304,7 @@ generated: true
 | [F_20261116_1710_web-session-mode-switch](F_20261116_1710_web-session-mode-switch.md) | F | Web 会话内模式切换（mode.set / mode.get） | Yanqing-Shi | 无独立 D：无独立 D。本次在服务端新增 mode.set / mode.get，只受理 Web 通道，方案在开发会话中与用户确认，未单独立项设计。 |
 | [F_20261119_1624_beta3-extensions-develop-port](F_20261119_1624_beta3-extensions-develop-port.md) | F | beta3 扩展能力线性迁入 develop | lizhiyuan | 无独立 D：按用户明确确认的逐笔迁移、保留 develop 行为和 Gateway 跨仓边界执行；本次没有另立设计，原扩展契约沿用模块内规约。 |
 | [F_20261124_1556_app-market-ai-roles](F_20261124_1556_app-market-ai-roles.md) | F | 应用市场 AI 角色清单与接入指引 | kdgmpw | 无独立 D：依据对话中确认的 Skill 优化、角色清单及已安装应用详情范围实施，沿用现有发布和应用会话契约。 |
+| [F_20261120_0644_web-mode-router-auto](F_20261120_0644_web-mode-router-auto.md) | F | Web“自动”复选框：由模式路由在每次运行前选择 Agent / Team（mode.route） | Yanqing-Shi | 无独立 D：无独立 D。方案在开发会话中以计划形式与用户逐项确认（见“用户确认的决定”），建立在 F_20261116_1710_web-session-mode-switch 的 mode.set / mode.get 之上。 |
 
 <a id="module-jiuwenswarm-common-config_panel"></a>
 
@@ -440,6 +451,7 @@ generated: true
 | [F_20261112_0650_session-operation-ownership](F_20261112_0650_session-operation-ownership.md) | F | I-00 Session 操作锁与生命周期基础 | Yanqing-Shi | [D-20261112-0530-session-conversation-window](../designs/proposals/D-20261112-0530-session-conversation-window/design.md) |
 | [F_20261113_0307_shared-conversation-runtime](F_20261113_0307_shared-conversation-runtime.md) | F | I-04 共享主窗口的 Runtime 与 adapter 装配 | Yanqing-Shi | [D-20261112-0530-session-conversation-window](../designs/proposals/D-20261112-0530-session-conversation-window/design.md) |
 | [F_20261116_1710_web-session-mode-switch](F_20261116_1710_web-session-mode-switch.md) | F | Web 与 TUI 共用会话模式切换（mode.set / mode.get） | Yanqing-Shi | 无独立 D：无独立 D。本次把 TUI 已有的 mode.set / mode.get 契约（TUI 草稿会话与可靠模式切换的提交）推广到 Web 通道，方案在开发会话中与用户确认，未单独立项设计。 |
+| [F_20261120_0644_web-mode-router-auto](F_20261120_0644_web-mode-router-auto.md) | F | Web“自动”复选框：由模式路由在每次运行前选择 Agent / Team（mode.route） | Yanqing-Shi | 无独立 D：无独立 D。方案在开发会话中以计划形式与用户逐项确认（见“用户确认的决定”），建立在 F_20261116_1710_web-session-mode-switch 的 mode.set / mode.get 之上。 |
 
 <a id="module-jiuwenswarm-server"></a>
 
@@ -450,6 +462,7 @@ generated: true
 | [F_20261104_1225_npc-team-member-sessions](F_20261104_1225_npc-team-member-sessions.md) | F | NPC 主从会话与成员咨询 | kdgmpw | [D-20261104-1141-npc-team-member-sessions](../designs/active/D-20261104-1141-npc-team-member-sessions/design.md) |
 | [F_20261116_1710_web-session-mode-switch](F_20261116_1710_web-session-mode-switch.md) | F | Web 会话内模式切换（mode.set / mode.get） | Yanqing-Shi | 无独立 D：无独立 D。本次在服务端新增 mode.set / mode.get，只受理 Web 通道，方案在开发会话中与用户确认，未单独立项设计。 |
 | [F_20261119_1624_beta3-extensions-develop-port](F_20261119_1624_beta3-extensions-develop-port.md) | F | beta3 扩展能力线性迁入 develop | lizhiyuan | 无独立 D：按用户明确确认的逐笔迁移、保留 develop 行为和 Gateway 跨仓边界执行；本次没有另立设计，原扩展契约沿用模块内规约。 |
+| [F_20261120_0644_web-mode-router-auto](F_20261120_0644_web-mode-router-auto.md) | F | Web“自动”复选框：由模式路由在每次运行前选择 Agent / Team（mode.route） | Yanqing-Shi | 无独立 D：无独立 D。方案在开发会话中以计划形式与用户逐项确认（见“用户确认的决定”），建立在 F_20261116_1710_web-session-mode-switch 的 mode.set / mode.get 之上。 |
 
 <a id="module-jiuwenswarm-server-control"></a>
 
