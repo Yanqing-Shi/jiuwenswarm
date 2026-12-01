@@ -71,10 +71,13 @@ class SDKExecutionDriver:
         if binding is None and not get_session_metadata(session_id, cache_bust=True, enable_writeback=False):
             binding = await initialize_main_conversation(session_id)
         session_options = {"conversation_binding": binding, "checkpointer": checkpointer} if binding is not None else {}
+        config_base = getattr(owner, "_config_base_cache", None)
         session = self._create_session(
             session_id=session_id,
             card=getattr(owner._instance, "card", None),
-            kv_cache_runtime=get_kv_cache_runtime(),
+            kv_cache_runtime=get_kv_cache_runtime(
+                config_base if isinstance(config_base, dict) else None
+            ),
             **session_options,
         )
         await session.pre_run(inputs={})
@@ -133,8 +136,11 @@ class SDKExecutionDriver:
             # remain live owners and must keep their existing injection path.
             previous = getattr(owner, "_interaction_output_handoff", None)
             if previous is not None and previous.owner is owner._instance:
+                needs_new_reader = not send_without_output and not previous.drained.is_set() and (
+                    getattr(owner._instance, "active_round", None) is None
+                )
                 if (
-                    owner._is_interrupt_resume_dispatch(request.params)
+                    (owner._is_interrupt_resume_dispatch(request.params) or needs_new_reader)
                     and not owner._goal_record_is_active()
                 ):
                     await previous.wait()
@@ -144,6 +150,7 @@ class SDKExecutionDriver:
                     raise RootPermissionQueueError(
                         "permission_queue_output_unavailable"
                     )
+                owner._permission_dispatch.release(inputs)
                 return None, False
             if (
                 stream is not None
