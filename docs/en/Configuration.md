@@ -8,6 +8,8 @@ This document details each configuration option in the JiuwenSwarm frontend pane
 
 ## 1. Configuration Entry
 
+In the non-enterprise edition, the model setup guide opens automatically after the first successful configuration read when `setup_guide_enabled` is enabled (the default). Clicking **Skip** or **Got it** saves the disabled state so the guide does not open automatically on later visits.
+
 Click **More** → **Configuration** in the left navigation bar to view and edit settings for models, third-party services, free search, and more. Click **Save** after changes; whether you need to wait for services to become ready depends on your deployment.
 
 ![Configuration Panel](../assets/images/current-ui-en/07-Configuration-Model-Tab.png)
@@ -41,6 +43,8 @@ JiuwenSwarm supports multiple model types to meet diverse scenario requirements:
 > 💡 **Tip**: The default model is essential for system operation and must be configured correctly. Video, audio, vision, and image generation models are optional; configure them only when multimodal capabilities are needed. The image generation model is not shown in the frontend configuration panel yet; configure it via the main config (`models.image_gen`) or environment variables (`IMAGE_GEN_API_BASE`, etc.).
 
 ### 2.2 Configuration Fields
+
+For Alibaba Cloud Model Studio image and video generation, enter the OpenAI-compatible or native base URL for your Token Plan or pay-as-you-go workspace. Generation uses the native `/api/v1` path on the configured host. Use a key and a generation model supported by your plan.
 
 Each model type supports the following parameters:
 

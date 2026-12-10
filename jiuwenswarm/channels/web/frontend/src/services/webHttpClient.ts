@@ -14,6 +14,7 @@ import { isEnterprise } from '../edition';
 import i18n from '../i18n';
 import { buildRuntimeIdentityHeaders } from './runtimeScope';
 import { createSessionEventGate } from './sessionEventGate';
+import { createRequestIdGenerator } from './requestId';
 import { PauseBufferHook, PAUSABLE_STREAM_EVENTS } from './webClient';
 import { withExpertUiLanguage } from './expertUiLanguage';
 import { withSwarmChatSurface } from './swarmChatSurface';
@@ -128,6 +129,13 @@ interface RouteRow {
 }
 
 const ROUTES: Record<string, RouteRow> = {
+  'marketplace.auth_mode': { verb: 'GET', path: '/marketplace/auth-mode', kind: 'unary' },
+  'assets.publish.describe': { verb: 'POST', path: '/marketplace/asset-publish/describe', kind: 'unary' },
+  'assets.publish.prepare': { verb: 'POST', path: '/marketplace/asset-publish/prepare', kind: 'unary' },
+  'assets.publish.commit': { verb: 'POST', path: '/marketplace/asset-publish/commit', kind: 'unary' },
+  'assets.publish.status': { verb: 'POST', path: '/marketplace/asset-publish/status', kind: 'unary' },
+  'assets.publish.records': { verb: 'POST', path: '/marketplace/asset-publish/records', kind: 'unary' },
+  'assets.publish.local_status': { verb: 'POST', path: '/marketplace/asset-publish/local-status', kind: 'unary' },
   'media.persist': { verb: 'POST', path: '/sessions/{session_id}/media', kind: 'unary' },
   'media.discard': { verb: 'DELETE', path: '/sessions/{session_id}/media', kind: 'unary' },
   // session.assets.remove 暂不提供 HTTP。 gateway中 DELETE 一条因协议枚举缺失不可达
@@ -199,6 +207,11 @@ const ROUTES: Record<string, RouteRow> = {
   // SwarmFlow 人工轮回复：企业 HTTP 传输层的北向路由，缺行会在客户端直接抛
   // METHOD_NOT_FOUND（兜底文案"请求失败"），请求根本到不了网关。
   'chat.swarmflow_reply': { verb: 'POST', path: '/chat/{session_id}/actions/swarmflow-reply', kind: 'unary' },
+  // SwarmFlow 运行控制（详情面板任务进度的暂停/恢复/停止）：同上，缺行在客户端
+  // 直接 METHOD_NOT_FOUND，请求到不了网关；网关侧 rest_map 已有对应三条路由。
+  'swarmflow.pause': { verb: 'POST', path: '/sessions/{session_id}/swarmflow/actions/pause', kind: 'unary' },
+  'swarmflow.resume': { verb: 'POST', path: '/sessions/{session_id}/swarmflow/actions/resume', kind: 'unary' },
+  'swarmflow.stop': { verb: 'POST', path: '/sessions/{session_id}/swarmflow/actions/stop', kind: 'unary' },
   'config.get': { verb: 'GET', path: '/config', kind: 'unary' },
   'models.list': { verb: 'GET', path: '/models', kind: 'unary' },
   'a2a.outbound.list': { verb: 'GET', path: '/a2a/outbound/agents', kind: 'unary' },
@@ -269,6 +282,7 @@ const ROUTES: Record<string, RouteRow> = {
   'mcp.disconnect': { verb: 'POST', path: '/mcp/actions/disconnect', kind: 'unary' },
   'mcp.register_custom': { verb: 'POST', path: '/mcp/actions/register-custom', kind: 'unary' },
   'mcp.delete_custom': { verb: 'POST', path: '/mcp/actions/delete-custom', kind: 'unary' },
+  'mcp.import_local': { verb: 'POST', path: '/mcp/actions/import-local', kind: 'unary' },
   'mcp.save_credentials': { verb: 'POST', path: '/mcp/actions/save-credentials', kind: 'unary' },
   'skills.marketplace.list': { verb: 'GET', path: '/skills/marketplace', kind: 'unary' },
   'skills.marketplace.add': { verb: 'POST', path: '/skills/marketplace', kind: 'unary' },
@@ -732,7 +746,7 @@ export class WebHttpClient {
   private manualClose = false;
   private connectPromise: Promise<void> | null = null;
   private lastConnectOptions: WebConnectOptions = {};
-  private requestSeq = 0;
+  private readonly nextRequestId = createRequestIdGenerator();
   private streamEventFilter: ((event: WsEvent) => boolean) | null = null;
   private pauseBufferHook: PauseBufferHook | null = null;
   private readonly sessionEventGate = createSessionEventGate((event) => {
@@ -935,8 +949,9 @@ export class WebHttpClient {
       if (method === 'chat.interrupt' && chatSessionId) {
         this.pendingInterrupts.set(chatSessionId, requestId);
       }
+      const assetPublishing = method.startsWith('assets.publish.') || method === 'marketplace.auth_mode';
       const headers: Record<string, string> = {
-        ...this.identityHeaders(requestId, params ?? {}),
+        ...this.identityHeaders(requestId, params ?? {}, !assetPublishing),
         Accept: assembled.kind === 'unary' ? 'application/json' : 'text/event-stream',
       };
       if (assembled.jsonBody) {
@@ -1006,6 +1021,9 @@ export class WebHttpClient {
       }
 
       window.clearTimeout(timeoutId);
+      if (method === 'marketplace.auth_mode' && response.status === 404) {
+        throw this.createWebError(i18n.t('network.requestFailed'), 'METHOD_NOT_FOUND', requestId);
+      }
       const payload = await this.readUnaryPayload(response, requestId);
       this.inflight.delete(requestId);
       // chat.send 在拿到响应前已登记 sseInflight。非 SSE 响应走 unary 时
@@ -1401,9 +1419,10 @@ export class WebHttpClient {
 
   private identityHeaders(
     requestId: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    includeFederationToken = true,
   ): Record<string, string> {
-    return buildRuntimeIdentityHeaders(requestId, params);
+    return buildRuntimeIdentityHeaders(requestId, params, undefined, includeFederationToken);
   }
 
   private authenticatedFetch(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
@@ -1713,8 +1732,7 @@ export class WebHttpClient {
   }
 
   private generateRequestId(): string {
-    this.requestSeq += 1;
-    return `req_${Date.now().toString(36)}_${this.requestSeq}`;
+    return this.nextRequestId();
   }
 
   private createWebError(

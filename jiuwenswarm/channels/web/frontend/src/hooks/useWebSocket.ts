@@ -5,13 +5,11 @@
  */
 
 import { freezeTeamExecutionPresentation, settleUnavailableTeamRuntime } from '../features/teamRuntimeInterruption';
-import { isConversationModelGroupBlocked } from '../multi-session/state/conversationModelSelection';
 import { deleteSessionViewport } from '../features/chatTimeline/sessionViewportCache';
 import { parseModelSelection } from '../features/settings/modules/models/modelGroupAdapters';
 import { mayProcessingTrueFrameRelight, ProcessingRoundGuard } from '../features/interruptSettleGuard';
 import { settleTodosIfTurnEnded } from '../features/todoTerminalSettle';
 import { promptWaitsForModeSwitch, queueDrainsInMode } from '../features/sessionMode/modeSwitchGate';
-import { isMultiModelCollaborationEnabled } from '../features/multiModelCollaboration/featureConfig';
 import { foldEnterpriseStreamText } from '../features/enterpriseStreamText';
 import { isReplayedFrame, isRestoredOutputReplay, readOutputOrder } from '../features/sessionOutput';
 import { isEnterprise } from '../edition';
@@ -23,6 +21,8 @@ import {
   findReferencedAssets,
   normalizePath,
   stemFilename,
+  stripAssetReferenceNotes,
+  withAssetReferenceNote,
   useSessionAssetsStore,
   type NamedAsset,
 } from '../features/sessionAssets/sessionAssets';
@@ -32,6 +32,7 @@ import { toast } from '../components/ui/Toast/toastStore';
 import { isSkillPackagePrompt } from '../components/InteractionSlot/promptRouting';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
+import { detectQueryLanguage, normalizePreferenceLanguage } from '../utils/queryLanguage';
 import {
   ConnectionAckPayload,
   WebConnectOptions,
@@ -2229,16 +2230,6 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     // A pending mode switch releases the queue itself once it settles.
     if (runtime?.isProcessing || runtime?.queuePaused || runtime?.modeSwitchPending) return;
     if (!sendMessageRef.current) return;
-    const sessionState = useSessionStore.getState();
-    const sessionMetadata = sessionState.currentSession?.session_id === sessionId
-      ? sessionState.currentSession
-      : sessionState.sessions.find((session) => session.session_id === sessionId);
-    if (isConversationModelGroupBlocked({
-      mode: currentMode,
-      cronId: sessionMetadata?.cron_id,
-      selectedModelSelection: sessionState.getRuntime(sessionId)?.selectedModelSelection,
-      collaborationEnabled: isMultiModelCollaborationEnabled(),
-    })) return;
     const nextTask = useChatStore.getState().claimQueuedTask(sessionId);
     if (nextTask) {
       sendMessageRef.current(nextTask.content, sessionId, nextTask.mediaItems ?? []);
@@ -2294,22 +2285,21 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
             ];
             attachments.media_items = items;
             attachments.files = { ...persisted.files, ...documents.files };
-            query = withUploadDocumentBlock(persisted.content ?? persisted.query ?? content, toUploadDocumentHints(documents.media_items));
+            const uploadSource = persisted.content ?? persisted.query ?? content;
+            query = withUploadDocumentBlock(
+              uploadSource,
+              toUploadDocumentHints(documents.media_items),
+              detectQueryLanguage(
+                stripAssetReferenceNotes(stripUploadDocumentBlocks(uploadSource)),
+              )
+                ?? normalizePreferenceLanguage(i18n.resolvedLanguage ?? i18n.language),
+            );
           }
           return (await sendExpertMessage(query, sessionId, mediaItems, attachments)) ?? false;
         } catch (error) {
           onErrorRef.current?.((error as WebError).message || t('network.sendMessageFailed'));
           return false;
         }
-      }
-      if (!useChatStore.getState().getRuntime(sessionId)?.isProcessing && isConversationModelGroupBlocked({
-        mode: sessionState.getRuntime(sessionId)?.mode,
-        cronId: sessionMetadata?.cron_id,
-        selectedModelSelection: sessionState.getRuntime(sessionId)?.selectedModelSelection,
-        collaborationEnabled: isMultiModelCollaborationEnabled(),
-      })) {
-        onErrorRef.current?.(t('chat.modelSelector.collaborationDisabled'));
-        return false;
       }
       const taskId = options?.queuedTaskId;
       if (taskId) {
@@ -2425,7 +2415,9 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
       const extensionPayload = buildExtensionSendPayload(sessionId);
       const userMessageId = prefixedMessageId('user-');
       const displayedContent =
-        stripUploadDocumentBlocks(content) || content.replace(/\n*【上传文档[\s\S]*$/, '').trim() || content;
+        stripAssetReferenceNotes(stripUploadDocumentBlocks(content))
+        || content.replace(/\n*(?:【上传文档|\[Uploaded documents\])[\s\S]*$/, '').trim()
+        || content;
       useChatStore.getState().addMessage(sessionId, {
         id: userMessageId,
         role: 'user',
@@ -2486,6 +2478,11 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
       }
       try {
         let outgoingContent = content.replace(/\{\{skill:([^}]+)\}\}/g, '$1');
+        const headerLanguage =
+          detectQueryLanguage(
+            stripAssetReferenceNotes(stripUploadDocumentBlocks(outgoingContent)),
+          )
+          ?? normalizePreferenceLanguage(i18n.resolvedLanguage ?? i18n.language);
         let outgoingMediaItems: Record<string, unknown>[] | undefined;
         let outgoingFiles: Record<string, unknown> | undefined;
         if (hasMedia) {
@@ -2517,7 +2514,11 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
           }
           const documentHints = toUploadDocumentHints(mergedItems);
           if (documentHints.length) {
-            outgoingContent = withUploadDocumentBlock(outgoingContent, documentHints);
+            outgoingContent = withUploadDocumentBlock(
+              outgoingContent,
+              documentHints,
+              headerLanguage,
+            );
           }
           outgoingMediaItems = slimPersistedMediaRecords(mergedItems);
           outgoingFiles = buildPersistedMediaFiles(mergedItems);
@@ -2547,8 +2548,11 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
           if (referenced.length) {
             // 笔记只加进发给 agent 的文本（outgoingContent），不进气泡——用户不需要读一段带绝对
             // 路径的文本，引用的是什么样子应该直接看图，不是看路径字符串。
-            const lines = referenced.map((asset) => `@${asset.name} = ${asset.path} (${asset.kind})`);
-            outgoingContent = `${outgoingContent}\n\n[引用素材]\n${lines.join('\n')}`;
+            outgoingContent = withAssetReferenceNote(
+              outgoingContent,
+              referenced,
+              headerLanguage,
+            );
             // 引用的文件如果这条消息本来就带了（最常见：刚上传、随手就 @ 了自己），气泡上已经有
             // 一张卡片在显示它，不用再摆一张重复的；只给"引用的是之前已经存在、这条消息没有重新
             // 上传"的素材补一张缩略图卡片，让引用在气泡上是看得见的图，不是纯文本。
@@ -2690,7 +2694,9 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
         }
         useChatStore.getState().setProcessing(sessionId, false);
         useChatStore.getState().setThinking(sessionId, false);
-        const errorMsg = webError.message || t('network.sendMessageFailed');
+        const errorMsg = webError.code === 'JEV_CONFIGURATION_REQUIRED'
+          ? t('chat.modelSelector.jevConfigurationRequired')
+          : webError.message || t('network.sendMessageFailed');
         useChatStore.getState().updateMessage(sessionId, userMessageId, { inputOutcome: 'failed' });
         onErrorRef.current?.(errorMsg);
         useChatStore.getState().addMessage(sessionId, {
@@ -2719,19 +2725,6 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
 
   const sendStructuredChatContent = useCallback(
     async (content: unknown, sessionId: string) => {
-      const state = useSessionStore.getState();
-      const metadata = state.currentSession?.session_id === sessionId
-        ? state.currentSession
-        : state.sessions.find((session) => session.session_id === sessionId);
-      if (!useChatStore.getState().getRuntime(sessionId)?.isProcessing && isConversationModelGroupBlocked({
-        mode: state.getRuntime(sessionId)?.mode,
-        cronId: metadata?.cron_id,
-        selectedModelSelection: state.getRuntime(sessionId)?.selectedModelSelection,
-        collaborationEnabled: isMultiModelCollaborationEnabled(),
-      })) {
-        onErrorRef.current?.(t('chat.modelSelector.collaborationDisabled'));
-        return;
-      }
       resetContextCompressionTurn(sessionId);
       userInputVersionRef.current += 1;
       stopAllTts();
@@ -2799,7 +2792,9 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
         if (agentGroupSelectionPayload.agent_group_name) {
           clearFailedAgentGroupBinding(sessionId, agentGroupSelectionPayload.agent_group_name);
         }
-        const errorMsg = webError.message || t('network.sendMessageFailed');
+        const errorMsg = webError.code === 'JEV_CONFIGURATION_REQUIRED'
+          ? t('chat.modelSelector.jevConfigurationRequired')
+          : webError.message || t('network.sendMessageFailed');
         onErrorRef.current?.(errorMsg);
         useChatStore.getState().addMessage(sessionId, {
           id: prefixedMessageId('error-'),

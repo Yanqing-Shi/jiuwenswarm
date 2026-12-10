@@ -3,14 +3,8 @@ import { applyMemorySnapshot, getMemoryRevision, useMemoryEnabled } from './feat
 import { gatewayFetch } from './services/gatewayFetch';
 import { browserClientCapabilities } from './features/webui/client/browserClient';
 import { SETTINGS_CONFIG_CHANGED_EVENT } from './features/settings/services/settingsContract';
-import { isConversationModelGroupBlocked } from './multi-session/state/conversationModelSelection';
 import { restoredGitIdentity } from './components/ChatPanel/executionSettings';
 import { HistoryRefreshQueue } from './features/historyRefreshQueue';
-import {
-  applyMultiModelCollaborationSnapshot,
-  getMultiModelCollaborationRevision,
-  isMultiModelCollaborationEnabled,
-} from './features/multiModelCollaboration/featureConfig';
 import { ApplicationConversationRuntimes } from './applicationPlugins/ApplicationConversationRuntimes';
 import { AssetPublishHost } from './components/AssetPublishDrawer';
 import { PluginReplacementDialog } from './components/ConnectorMarket/PluginReplacementDialog';
@@ -834,7 +828,6 @@ function AppContent({
   const [modelSetupGuideStep, setModelSetupGuideStep] = useState<ModelSetupGuideStep | null>(null);
   // peek 内点击“新建实验”时递增：跳转实验页后自动打开创建对话框；handleNavigate 统一归零防重挂载误触发
   const [rsiOpenCreateNonce, setRsiOpenCreateNonce] = useState(0);
-  const [modelSetupGuideAvailable, setModelSetupGuideAvailable] = useState(false);
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const [missingSessionId, setMissingSessionId] = useState<string | null>(null);
   const startupUpdateCheckRef = useRef(false);
@@ -2825,7 +2818,6 @@ function AppContent({
     const contextEpoch = browserClientCapabilities.getEpoch();
     setConfigError(null);
     try {
-      const collaborationRevision = getMultiModelCollaborationRevision();
       const memoryRevision = getMemoryRevision();
       const config = await request<Record<string, unknown>>('config.get');
       if (contextEpoch !== browserClientCapabilities.getEpoch() || revision !== configRequestRevisionRef.current) return false;
@@ -2871,20 +2863,12 @@ function AppContent({
         // 一次（设置页保存/重连都会重跑），无此守卫会把显式拨关翻回开启。
         useSessionStore.getState().setSwarmflowActive(NEW_CONVERSATION_ID, true);
       }
-      const collaborationSnapshotApplied = applyMultiModelCollaborationSnapshot(
-        config.multi_model_collaboration_enabled,
-        collaborationRevision,
-      );
-      setServerConfig(collaborationSnapshotApplied ? config : {
-        ...config,
-        multi_model_collaboration_enabled: isMultiModelCollaborationEnabled(),
-      });
+      setServerConfig(config);
       setConfigError(null);
       setConfigReady(true);
-      setModelSetupGuideAvailable(!isEnterprise() && isSetupGuideEnabled(config.setup_guide_enabled));
       if (!modelSetupGuideEvaluatedRef.current) {
         modelSetupGuideEvaluatedRef.current = true;
-        if (!isEnterprise() && shouldPreviewModelSetupGuide()) {
+        if (!isEnterprise() && (shouldPreviewModelSetupGuide() || isSetupGuideEnabled(config.setup_guide_enabled))) {
           setActiveNav('chat');
           setModelSetupGuideStep(1);
         }
@@ -4525,26 +4509,8 @@ function AppContent({
       return;
     }
     const provenance = options && !('queuedTaskId' in options) ? options : undefined;
-    const currentState = useSessionStore.getState();
-    const currentRuntime = currentState.getRuntime(currentSessionId);
-    const currentMetadata = currentState.currentSession?.session_id === currentSessionId
-      ? currentState.currentSession
-      : currentState.sessions.find((session) => session.session_id === currentSessionId);
     const isDesignLanding = !isEnterprise() && route.kind === 'chat-new' && currentSessionId === NEW_CONVERSATION_ID
       && useWorkspaceStore.getState().workMode === 'design';
-    if (
-      !isDesignLanding &&
-      !useChatStore.getState().getRuntime(currentSessionId)?.isProcessing &&
-      isConversationModelGroupBlocked({
-        mode: currentRuntime?.mode,
-        cronId: currentMetadata?.cron_id,
-        selectedModelSelection: currentRuntime?.selectedModelSelection,
-        collaborationEnabled: isMultiModelCollaborationEnabled(),
-      })
-    ) {
-      toast.open({ content: t('chat.modelSelector.collaborationDisabled'), variant: 'error' });
-      return;
-    }
     if (currentSessionId === NEW_CONVERSATION_ID) {
       const persistCommand = parsePersistSessionCommand(content);
       if (persistCommand.persistSession && !persistCommand.content) {
@@ -4639,7 +4605,9 @@ function AppContent({
           createParams.previous_session_id = previousSession.sessionId;
           createParams.previous_mode = previousSession.mode;
         }
-        if (runtimeSettings.selectedModelName) {
+        if (runtimeSettings.selectedModelSelection?.type === 'model_group') {
+          createParams.model_selection = runtimeSettings.selectedModelSelection;
+        } else if (runtimeSettings.selectedModelName) {
           createParams.model_name = runtimeSettings.selectedModelName;
         }
         if (workContext.project_id) {
@@ -4797,13 +4765,17 @@ function AppContent({
         restoreUnsentInput(NEW_CONVERSATION_ID, content);
         console.error('Failed to create conversation:', error);
         const quotaHit = isWorkspaceQuotaError(error);
+        const jevConfigRequired = (error as WebError | undefined)?.code === 'JEV_CONFIGURATION_REQUIRED';
         setCreateErrorNotice(
           quotaHit
             ? {
                 title: t('multiSession.errors.quotaExceededTitle'),
                 kind: 'quota',
               }
-            : { title: t('multiSession.errors.create'), kind: 'generic' },
+            : {
+                title: t(jevConfigRequired ? 'chat.modelSelector.jevConfigurationRequired' : 'multiSession.errors.create'),
+                kind: 'generic',
+              },
         );
       } finally {
         creatingSessionRef.current = false;
@@ -5550,7 +5522,6 @@ function AppContent({
 
   const skipModelSetupGuide = useCallback(() => {
     setModelSetupGuideStep(null);
-    setModelSetupGuideAvailable(false);
 
     void request('config.set', { setup_guide_enabled: 'false' })
       .then(() => {
@@ -5566,7 +5537,6 @@ function AppContent({
 
   const acknowledgeModelSetupGuide = useCallback(() => {
     setModelSetupGuideStep(null);
-    setModelSetupGuideAvailable(false);
 
     void request('config.set', { setup_guide_enabled: 'false' })
       .then(() => {
@@ -6095,19 +6065,6 @@ const showWorkspaceDivider = effectiveTeamAreaExpanded && !showConversationNotFo
               </Button>
             </div>
           )
-        )}
-
-        {activeNav === 'chat' && modelSetupGuideAvailable && modelSetupGuideStep === null && (
-          <Button
-            type="button"
-            variant="quiet"
-            size="sm"
-            className="mb-2 self-end mr-4"
-            data-testid="app-model-setup-entry"
-            onClick={() => { setModelSetupGuideStep(1); }}
-          >
-            {t('modelSetupGuide.open')}
-          </Button>
         )}
 
         {sidebarPeek && sidebarPeek !== 'settings' && !hasFixedSecondarySidebar && (sidebarPeek !== 'experiments' || !rsiListKnownEmpty) && (

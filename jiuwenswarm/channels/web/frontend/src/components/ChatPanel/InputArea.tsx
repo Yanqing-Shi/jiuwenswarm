@@ -38,8 +38,6 @@ import {
   useWorkspaceStore,
   usePersonalContextStore,
 } from '../../stores';
-import { isConversationModelGroupBlocked } from '../../multi-session/state/conversationModelSelection';
-import { useMultiModelCollaborationEnabled } from '../../features/multiModelCollaboration/featureConfig';
 import { seedAgentCatalog, useAgentCatalogStore } from '../../stores/agentCatalogStore';
 import { getSelectedAgentGroup } from '../../stores/agentGroupCatalogSeed';
 import { ExpertTeamBatchPicker } from './ExpertTeamBatchPicker';
@@ -126,6 +124,7 @@ import {
   type SkillSuggestion,
 } from './slashCommands/skillArgumentCompletion';
 import { withUploadDocumentBlock } from '../../utils/documentMessage';
+import { normalizePreferenceLanguage } from '../../utils/queryLanguage';
 import { planUnsentImageDiscard, type UnsentImageDraft } from './unsentImageDiscard';
 import { ExtensionPickerPanel } from './ExtensionPickerPanel';
 import { SkillPickerPanel } from './SkillPickerPanel';
@@ -827,7 +826,11 @@ function readImageFile(file: File, t: TFunction): Promise<Pick<AttachmentDraft, 
   return readBinaryFileAsBase64(file);
 }
 
-function buildSubmitContent(text: string, attachments: AttachmentDraft[]): string {
+function buildSubmitContent(
+  text: string,
+  attachments: AttachmentDraft[],
+  language?: 'zh' | 'en',
+): string {
   const docs = attachments.filter((item) => item.kind === 'document' && item.status === 'ready');
   if (!docs.length) {
     return text;
@@ -842,6 +845,7 @@ function buildSubmitContent(text: string, attachments: AttachmentDraft[]): strin
       path: pickString(doc.persistedMediaItem?.path),
       originalPath: pickString(doc.persistedMediaItem?.original_path, doc.persistedMediaItem?.path),
     })),
+    language,
   );
 }
 
@@ -1034,7 +1038,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
     return runs.some((run) => run.phases?.some((phase) => phase.agents?.some((agent) => agent.status === 'running')));
   });
   const workMode = useWorkspaceStore((state) => state.workMode);
-  // Design mode reuses this composer for the old DesignerLanding page. The first
+  // Design mode uses the shared landing composer. The first
   // prompt is a one-shot compose: no abort, and no second prompt while it runs.
   const isDesignLanding = workMode === 'design' && activeSessionId === NEW_CONVERSATION_ID;
   const landingSubmitting = (isDesignLanding && (checkingDesignModels || isProcessing)) || startingFirstConversation;
@@ -1053,17 +1057,6 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
     setSkillPanelOpen(false);
   }, [landingSubmitting]);
   const mode = useSessionStore((s) => s.runtimes[activeSessionId ?? '']?.mode ?? 'agent');
-  const collaborationEnabled = useMultiModelCollaborationEnabled();
-  const selectedModelSelection = useSessionStore((s) => s.runtimes[activeSessionId ?? '']?.selectedModelSelection);
-  const selectionMetadata = useSessionStore((s) => s.currentSession?.session_id === activeSessionId
-    ? s.currentSession
-    : s.sessions.find((session) => session.session_id === activeSessionId));
-  const modelGroupSendBlocked = !isDesignLanding && !isProcessing && isConversationModelGroupBlocked({
-    mode,
-    cronId: selectionMetadata?.cron_id,
-    selectedModelSelection,
-    collaborationEnabled,
-  });
   const selectedAgentId = useSessionStore((s) => {
     const runtime = s.runtimes[activeSessionId ?? ''];
     if (runtime?.mode !== 'agent') return null;
@@ -3007,7 +3000,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
   );
 
   const handleSubmit = useCallback(async () => {
-    if (composerDisabled || isListening || isTranscribing || modelGroupSendBlocked) return;
+    if (composerDisabled || isListening || isTranscribing) return;
     if (
       enterprise &&
       isTeamMode &&
@@ -3069,7 +3062,11 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
     // @名称 -> 文件路径的引用笔记不在这里加：这条消息可能还在往后端落盘（欢迎页第一条消息甚至
     // 连 session 都还没建），此刻能查到的已登记素材是不完整的。真正的笔记在 useWebSocket.sendMessage
     // 里、落盘拿到路径之后统一补，同时也覆盖本会话之前已经登记过的素材。
-    const trimmed = buildSubmitContent(trimmedBase, readyDrafts);
+    const trimmed = buildSubmitContent(
+      trimmedBase,
+      readyDrafts,
+      normalizePreferenceLanguage(i18n.resolvedLanguage ?? i18n.language),
+    );
     // Materialize skill markers when the store holds a selection that the
     // editor DOM does not reflect (e.g. insertSkillChip skipped during IME
     // composition). Without this, a skill-only send produces an empty
@@ -3214,7 +3211,6 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
     isDesignLanding,
     isListening,
     isTranscribing,
-    modelGroupSendBlocked,
     isInterruptible,
     onSubmit,
     onForkSession,
@@ -3250,7 +3246,6 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
     (!composerDisabled &&
       !isListening &&
       !isTranscribing &&
-      !modelGroupSendBlocked &&
       teamLiveReady &&
       (hasTextDraft || hasReadyMedia || selectedSkills.length > 0) &&
       !isLoadingHistory &&
@@ -5409,33 +5404,39 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                                   <span className="chat-mode-select__label">{t('swarmflow.toggleLabel')}</span>
                                 </span>
                                 <div className="chat-mode-select__option-actions">
-                                  <button
-                                    ref={swarmflowConfigBtnRef}
-                                    type="button"
-                                    className={cx(
-                                      'chat-mode-select__config-btn',
-                                      !swarmflowActive && 'chat-mode-select__config-btn--disabled',
-                                    )}
-                                    aria-haspopup="menu"
-                                    aria-expanded={swarmflowConfigPanelOpen}
-                                    data-testid="chat-panel-input-attach-menu-swarmflow-config"
-                                    title={t('swarmflow.configTitle')}
-                                    disabled={!swarmflowActive}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (!swarmflowActive) return;
-                                      if (!swarmflowConfigPanelOpen) {
-                                        if (swarmflowConfigBtnRef.current) {
-                                          setSwarmflowConfigAnchor(
-                                            swarmflowConfigBtnRef.current.getBoundingClientRect(),
-                                          );
+                                  {/* 企业版隐藏配置入口：配置面板只有 token 预算一项，
+                                      而企业部署的会话内预算上限由管理面
+                                      （team_swarmflow_policy.swarmflow_budget）下发，
+                                      用户面不配置——隐藏按钮而非面板内留白。 */}
+                                  {!enterprise && (
+                                    <button
+                                      ref={swarmflowConfigBtnRef}
+                                      type="button"
+                                      className={cx(
+                                        'chat-mode-select__config-btn',
+                                        !swarmflowActive && 'chat-mode-select__config-btn--disabled',
+                                      )}
+                                      aria-haspopup="menu"
+                                      aria-expanded={swarmflowConfigPanelOpen}
+                                      data-testid="chat-panel-input-attach-menu-swarmflow-config"
+                                      title={t('swarmflow.configTitle')}
+                                      disabled={!swarmflowActive}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (!swarmflowActive) return;
+                                        if (!swarmflowConfigPanelOpen) {
+                                          if (swarmflowConfigBtnRef.current) {
+                                            setSwarmflowConfigAnchor(
+                                              swarmflowConfigBtnRef.current.getBoundingClientRect(),
+                                            );
+                                          }
                                         }
-                                      }
-                                      setSwarmflowConfigPanelOpen((open) => !open);
-                                    }}
-                                  >
-                                    <Settings className="w-3.5 h-3.5" aria-hidden="true" />
-                                  </button>
+                                        setSwarmflowConfigPanelOpen((open) => !open);
+                                      }}
+                                    >
+                                      <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
                                   <Switch
                                     checked={swarmflowActive}
                                     disabled={swarmflowToggleDisabled}
@@ -6327,7 +6328,10 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
               </form>
             </div>
           ) : null}
+          {/* 企业版不配置会话内预算：配置按钮已隐藏，面板渲染再加一道
+              兜底，防止状态残留导致空面板打开。 */}
           {swarmflowConfigPanelOpen &&
+            !enterprise &&
             swarmflowConfigAnchor &&
             activeSessionId &&
             swarmflowAllowed &&
