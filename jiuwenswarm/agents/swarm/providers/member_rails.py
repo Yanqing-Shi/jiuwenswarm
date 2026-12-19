@@ -82,6 +82,7 @@ ORGANIZATION_AVAILABILITY = "swarm.organization_availability"
 ORGANIZATION_MODEL = "swarm.organization_model"
 ORGANIZATION_OWNER_INBOX = "swarm.organization_owner_inbox"
 OPENCODE_SESSION = "swarm.opencode_session"
+MODE_CONTEXT = "swarm.mode_context"
 
 
 @harness_element(kind=ElementKind.RAIL, name=OPENCODE_SESSION,
@@ -111,6 +112,16 @@ def _build_organization_owner_inbox_rail(params: dict[str, Any], context: SwarmB
     if str(context.role) != "leader":
         return None
     return OrganizationOwnerInboxRail(context.team_id, context.session_id)
+
+
+@harness_element(kind=ElementKind.RAIL, name=MODE_CONTEXT,
+                 description="Copy the Agent's new turns into the leader's context after a mode switch.")
+def _build_mode_context_rail(params: dict[str, Any], context: SwarmBuildContext) -> Any:
+    from jiuwenswarm.agents.harness.common.rails.mode_context_rail import ModeContextRail
+
+    if str(context.role) != "leader":
+        return None
+    return ModeContextRail("team")
 
 
 @harness_element(kind=ElementKind.RAIL, name=ORGANIZATION_MODEL,

@@ -135,6 +135,7 @@ def test_parent_composition_preserves_order_and_wiring(
         "_memory_forbidden_rail _cron_storage_rail _subagent_rail "
         "_cua_delegation_approval_rail _permission_rail "
         "_root_permission_completion_rail _context_processor_rail _eternal_conversation_rail "
+        "_mode_context_rail "
         "_ask_user_rail _work_agent_mode_rail _work_plan_approval_rail"
     ).split()
     expected_profile_rails = [

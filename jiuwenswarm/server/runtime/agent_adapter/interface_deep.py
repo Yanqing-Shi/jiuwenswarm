@@ -11683,6 +11683,13 @@ class JiuWenSwarmDeepAdapter:
         return rail
 
     @staticmethod
+    def _build_mode_context_rail() -> Any:
+        """Copy the Team's new turns into this Agent's context after a mode switch."""
+        from jiuwenswarm.agents.harness.common.rails.mode_context_rail import ModeContextRail
+
+        return ModeContextRail("agent")
+
+    @staticmethod
     def _build_eternal_conversation_rail() -> EternalConversationRail | None:
         """Mount an inert Rail; a Session request flag activates it later."""
         try:
@@ -12174,6 +12181,7 @@ class JiuWenSwarmDeepAdapter:
             _RailBuildInfo(
                 "_eternal_conversation_rail", self._build_eternal_conversation_rail
             ),
+            _RailBuildInfo("_mode_context_rail", self._build_mode_context_rail),
         ]
 
         # SkillEvolutionRail / TTSERail 不在冷启动时挂载，由 _update_rails_for_mode 按 mode 按需注册/注销

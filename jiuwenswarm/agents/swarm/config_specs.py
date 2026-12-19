@@ -835,6 +835,9 @@ def build_member_capability_specs(
     # OpenCode Go models need a member-scoped session header; the rail is a
     # no-op for every other vendor, so mounting it needs no config gate.
     rails.append(RailSpec(type=registry.OPENCODE_SESSION))
+    if role == "leader":
+        # The leader is the Team's side of a conversation that can switch mode.
+        rails.append(RailSpec(type=registry.MODE_CONTEXT))
     if role == "leader" and is_enterprise():
         rails.append(RailSpec(type=registry.TEAM_LEADER_TRACE_NAME))
     if availability is not None:

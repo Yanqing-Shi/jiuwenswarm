@@ -622,6 +622,7 @@ def test_unknown_swarm_rail_type_is_skipped() -> None:
                 registry.STRUCTURED_ASK_USER,
                 registry.TEAM_SKILL_EVOLUTION,
                 registry.TEAM_SKILL_CREATE,
+                registry.MODE_CONTEXT,
             },
         ),
         (

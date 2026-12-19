@@ -339,6 +339,27 @@ def load_checkpoint_snapshot(session_id: str, reference: Any) -> ContextSnapshot
         raise HistoryReplayError("The committed context snapshot is missing or invalid") from exc
 
 
+async def load_agent_snapshot(session_id: str, agent_id: str) -> ContextSnapshot | None:
+    """Load the snapshot another executor of this Session committed last.
+
+    Read-only. The reference is taken from that executor's saved checkpoint
+    state, so a file that no committed state names is never used. Returns
+    None when the executor has no saved state, no reference, or a reference
+    to a history revision that is no longer current.
+
+    Args:
+        session_id: The Session both executors belong to.
+        agent_id: Card id of the executor whose snapshot is wanted.
+    """
+    from jiuwenswarm.server.runtime.agent_adapter.team_permission_recovery import _read_member_state
+
+    state = await _read_member_state(session_id, agent_id, allow_memory=True, readonly=True)
+    reference = state.get(SNAPSHOT_KEY) if isinstance(state, dict) else None
+    if not isinstance(reference, dict):
+        return None
+    return await run_history_io(load_checkpoint_snapshot, session_id, reference)
+
+
 def _advance_boundary(session_id: str, cursor: HistoryReplayCursor | None,
                       covered: set[str], voice_cursor: HistoryReplayCursor | None,
                       voice_ids: set[str]) -> HistoryReplayCursor:
