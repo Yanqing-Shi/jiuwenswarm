@@ -8,6 +8,7 @@ import asyncio
 import inspect
 import uuid
 from contextlib import aclosing, asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
 
@@ -99,6 +100,9 @@ class RuntimeSessionCoordinator:
         self._running_operations: set[str] = set()
         self._team_operation_leases: dict[tuple[str, int], OperationLease] = {}
         self._native_operation_leases: dict[object, tuple[str, int, OperationLease]] = {}
+        self._team_heartbeat_owner: ContextVar[tuple[str, int, str, OperationLease] | None] = ContextVar(
+            "team_heartbeat_operation_owner", default=None,
+        )
         self._operation_admission: Callable[
             [str, SessionWorkKind], Awaitable[Callable[[], Awaitable[None]] | None]
         ] | None = None
@@ -110,6 +114,19 @@ class RuntimeSessionCoordinator:
     ) -> None:
         """Keep host preemption/admission outside execution-lock acquisition."""
         self._operation_admission = admission
+
+    @asynccontextmanager
+    async def team_heartbeat_operation(self, session_id: str, request_id: str) -> AsyncIterator[None]:
+        """Lock Team heartbeat routing and share ownership with its nested stream."""
+        record = self._require_open_session(session_id)
+        with await wait_for_operation(session_id) as lease:
+            if self._require_open_session(session_id) is not record:
+                raise RuntimeError("heartbeat belongs to a closed session generation")
+            token = self._team_heartbeat_owner.set((session_id, record.generation, request_id, lease))
+            try:
+                yield
+            finally:
+                self._team_heartbeat_owner.reset(token)
 
     @asynccontextmanager
     async def _operation_scope(
@@ -163,6 +180,13 @@ class RuntimeSessionCoordinator:
     def _continuing_operation(self, handle: SessionExecutionHandle) -> OperationLease | None:
         if handle.parent_execution_id in self._operation_leases:
             return self._operation_leases[handle.parent_execution_id][1].retain()
+        heartbeat = self._team_heartbeat_owner.get()
+        if (
+            heartbeat is not None
+            and handle.work_kind is SessionWorkKind.TEAM_BACKGROUND
+            and (handle.session_id, handle.generation, handle.request_id) == heartbeat[:3]
+        ):
+            return heartbeat[3].retain()
         if handle.work_kind is SessionWorkKind.GOAL_CONTROL:
             for owner, lease in self._operation_leases.values():
                 if (
@@ -925,18 +949,19 @@ class RuntimeSessionCoordinator:
             channel_id=channel_id,
             team=team,
         )
-        queue: asyncio.Queue[_StreamItem] = asyncio.Queue(self._stream_buffer_size)
+        # Reserve a queue slot for the completion signal, even if the reader
+        # stopped draining a full buffer.
+        queue: asyncio.Queue[_StreamItem] = asyncio.Queue(self._stream_buffer_size + 1)
+        output_slots = asyncio.Semaphore(self._stream_buffer_size)
 
         async def produce_body() -> None:
             self._registry.mark_running(handle)
             record.state = RuntimeSessionState.ACTIVE
-            stream: AsyncIterator[T] | None = None
-            terminal_item: _StreamItem | None = None
+            candidate = operation(handle)
+            stream = await candidate if inspect.isawaitable(candidate) else candidate
             delivery_outcome: bool | None = None
             target_answered = False
             try:
-                candidate = operation(handle)
-                stream = await candidate if inspect.isawaitable(candidate) else candidate
                 async for item in stream:
                     if work_kind is SessionWorkKind.TEAM_CONTROL and control_outcome is not None:
                         outcome = control_outcome(item)
@@ -958,67 +983,47 @@ class RuntimeSessionCoordinator:
                     ):
                         self._registry.mark_awaiting_control(handle, control_ids)
                         self._refresh_control_gate(record)
-                    await queue.put(_StreamItem(value=item))
-            except asyncio.CancelledError as exc:
+                    await output_slots.acquire()
+                    queue.put_nowait(_StreamItem(value=item))
+            finally:
+                close = getattr(stream, "aclose", None)
+                if callable(close):
+                    await close()
+            if team_target is not None and not target_answered and delivery_outcome is not False:
+                parent, control_id = team_target
+                if parent.team is not None:
+                    self._answered(parent, frozenset({control_id}), was_waiting=False)
+            if delivery_outcome is False:
                 self._registry.mark_terminal(
-                    handle, SessionExecutionState.CANCELLED, error=exc
+                    handle, SessionExecutionState.FAILED,
+                    error="Team control delivery was rejected",
                 )
-                terminal_item = _StreamItem(error=exc, done=True)
-                raise
+            elif handle.waiting_control_ids:
+                self._registry.mark_waiting(handle)
+            else:
+                self._registry.mark_terminal(handle, SessionExecutionState.SUCCEEDED)
+
+        async def produce() -> None:
+            try:
+                async with self._operation_scope(record, handle, on_owned):
+                    await produce_body()
             except BaseException as exc:
                 self._registry.mark_terminal(
-                    handle, SessionExecutionState.FAILED, error=exc
+                    handle,
+                    SessionExecutionState.CANCELLED
+                    if isinstance(exc, (asyncio.CancelledError, SessionRouteChangedError))
+                    else SessionExecutionState.FAILED,
+                    error=exc,
                 )
-                terminal_item = _StreamItem(error=exc, done=True)
-            else:
-                if team_target is not None and not target_answered and delivery_outcome is not False:
-                    parent, control_id = team_target
-                    if parent.team is not None:
-                        self._answered(parent, frozenset({control_id}), was_waiting=False)
-                if delivery_outcome is False:
-                    self._registry.mark_terminal(
-                        handle, SessionExecutionState.FAILED,
-                        error="Team control delivery was rejected",
-                    )
-                elif handle.waiting_control_ids:
-                    self._registry.mark_waiting(handle)
-                else:
-                    self._registry.mark_terminal(
-                        handle, SessionExecutionState.SUCCEEDED
-                    )
-                terminal_item = _StreamItem(done=True)
+                raise
             finally:
-                if stream is not None:
-                    close = getattr(stream, "aclose", None)
-                    if callable(close):
-                        await close()
                 if handle.task is asyncio.current_task():
                     handle.task = None
                 self._refresh_session_state(record)
-                # A terminal marker must not be dropped when
-                # the bounded buffer is full, otherwise the consumer can wait
-                # forever after draining the final data item.
-                if terminal_item is not None:
-                    await queue.put(terminal_item)
 
-        async def produce() -> None:
-            started = False
-            try:
-                async with self._operation_scope(record, handle, on_owned):
-                    started = True
-                    await produce_body()
-            except BaseException as exc:
-                # Acquisition/admission failures also have to wake the consumer.
-                if not started:
-                    self._registry.mark_terminal(
-                        handle,
-                        SessionExecutionState.CANCELLED
-                        if isinstance(exc, (asyncio.CancelledError, SessionRouteChangedError))
-                        else SessionExecutionState.FAILED,
-                        error=exc,
-                    )
-                    await queue.put(_StreamItem(error=exc, done=True))
-                raise
+        def signal_completion(task: asyncio.Task[None]) -> None:
+            error = asyncio.CancelledError() if task.cancelled() else task.exception()
+            queue.put_nowait(_StreamItem(error=error, done=True))
 
         # Streamed mailbox work already owns host admission. Scheduling it in
         # the chat lane can deadlock behind a user turn waiting for that admission.
@@ -1029,6 +1034,7 @@ class RuntimeSessionCoordinator:
         )
         if not use_lane:
             handle.task = scheduled
+        scheduled.add_done_callback(signal_completion)
         completed_normally = False
         try:
             while True:
@@ -1038,6 +1044,7 @@ class RuntimeSessionCoordinator:
                 if item.done:
                     completed_normally = True
                     break
+                output_slots.release()
                 yield item.value
             await scheduled
         finally:
@@ -1329,7 +1336,7 @@ class RuntimeSessionCoordinator:
                 active_only=True,
             ):
                 if (
-                    previous.work_kind in superseded_kinds
+                    (previous.root_work_kind or previous.work_kind) in superseded_kinds
                     and previous.state is SessionExecutionState.WAITING_FOR_CONTROL
                 ):
                     previous.cancellation_requested = True

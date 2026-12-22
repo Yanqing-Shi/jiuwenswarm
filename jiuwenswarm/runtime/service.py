@@ -2556,22 +2556,35 @@ class AgentRuntime:
             )
             try:
                 async with deadline:
-                    if self._request_targets_team(request):
-                        # The nested Runtime stream owns the single
-                        # TEAM_BACKGROUND execution. Wrapping it in a generic
-                        # HEARTBEAT execution here would create two owners for
-                        # one product request; this scope owns only the deadline.
-                        await operation()
-                    else:
-                        await self._session_coordinator.run_unary(
-                            request.session_id,
-                            request.request_id,
-                            SessionWorkKind.HEARTBEAT,
-                            operation,
-                            wait_for_terminal=True,
-                            timeout_scope=deadline,
-                            timeout_error=timeout_error,
-                        )
+                    committed_mode: object = _NO_ROUTE_CHANGE
+                    while True:
+                        try:
+                            if self._request_targets_team(request):
+                                # The nested stream is the only Team execution.
+                                # It retains the ownership used to confirm the route.
+                                async with self._session_coordinator.team_heartbeat_operation(
+                                    request.session_id, request.request_id,
+                                ):
+                                    self._require_current_route(request, SessionWorkKind.TEAM_BACKGROUND)
+                                    await operation()
+                            else:
+                                await self._session_coordinator.run_unary(
+                                    request.session_id,
+                                    request.request_id,
+                                    SessionWorkKind.HEARTBEAT,
+                                    operation,
+                                    wait_for_terminal=True,
+                                    timeout_scope=deadline,
+                                    timeout_error=timeout_error,
+                                    on_owned=lambda: self._require_current_route(request, SessionWorkKind.HEARTBEAT),
+                                )
+                        except SessionRouteChangedError as exc:
+                            if exc.mode == committed_mode:
+                                raise
+                            committed_mode = exc.mode
+                            request = self.normalize_request(request)
+                        else:
+                            return
             except TimeoutError as exc:
                 if not deadline.expired():
                     raise
@@ -3652,7 +3665,7 @@ class AgentRuntime:
         """Allow interactive preemption before waiting for execution ownership."""
         controller = self._admission_controller
         if controller is None or work_kind not in {
-            SessionWorkKind.CHAT_UNARY, SessionWorkKind.CHAT_STREAM,
+            SessionWorkKind.CHAT_UNARY, SessionWorkKind.CHAT_STREAM, SessionWorkKind.GOAL_STREAM,
         }:
             return None
         await controller.begin_user(session_id)

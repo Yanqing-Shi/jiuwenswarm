@@ -1341,14 +1341,16 @@ class TeamManager:
             and not completion_task.done()
         ):
             completion_task.cancel()
-        if current.release_admission is not None:
-            await current.release_admission()
-        if self._round_state_reporter is not None:
-            self._round_state_reporter(
-                session_id,
-                current.generation,
-                False,
-            )
+        try:
+            if current.release_admission is not None:
+                await current.release_admission()
+        finally:
+            # A replacement round may have taken over while admission was released.
+            replacement = self._active_rounds.get(session_id)
+            if self._round_state_reporter is not None and (
+                replacement is None or replacement.generation != current.generation
+            ):
+                self._round_state_reporter(session_id, current.generation, False)
         return True
 
     async def release_current_round(self, session_id: str) -> bool:

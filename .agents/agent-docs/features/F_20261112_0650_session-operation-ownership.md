@@ -218,3 +218,12 @@ heartbeat、metadata、agentserver/permissions，**3594 passed, 1 skipped, 8 fai
 7 项 `test_trusted_web_search`（本地 core 的搜索文案）与 1 项 `test_gateway_session_events_carry_project_id`（本地 gateway 副本），与本方案无关。
 移除前的工作区改动备份为会话临时文件，未保留为仓库内容。未运行格式化或静态检查，未提交、未推送。
 
+## 2026-12-03 模式锁复查修复
+
+Heartbeat 在持锁时复核 Agent/Team 路由。Agent 路径保留可取消的 heartbeat 执行，Team 响应流沿用复核路由时取得的操作锁。启动或恢复 Goal 先完成 admission，避免反向等待持有消息 admission 的邮箱任务。
+
+Coordinator 为流的结束标记保留一个缓冲区位置，并在执行器关闭后完成所有权收尾。Team 回合释放 admission 时若发生取消或异常，仍通知 Coordinator 清理该回合。普通聊天按根执行识别可以被取代的等待交互，包括已提交回复后产生的追问。
+
+Swarm 的 Core 依赖改为 GitHub fork 上的 `7b50cbea7`。该提交包含基线固定的 Core 版本、共享对话接口和 Leader 的 guard 释放回调。
+
+验证使用从 GitHub 按 SHA 下载的 Core 源码。Runtime 单测目录及 heartbeat、Team Manager、Team helpers 和会话消息暂停用例共 1995 项通过。`uv lock --check --offline` 通过。测试使用现有虚拟环境，未执行全新依赖安装或真实模型联调。

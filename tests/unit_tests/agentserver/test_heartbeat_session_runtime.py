@@ -1264,7 +1264,7 @@ async def test_busy_foreground_defers_heartbeat_without_creating_execution(make_
         await _finish(chain)
 
 
-async def test_heartbeat_waits_for_active_goal_operation(make_chain):
+async def test_active_goal_admission_defers_heartbeat(make_chain):
     chain = await make_chain()
     await chain.coordinator.register_session(
         SESSION, "web", SessionPersistencePolicy.PERSISTENT
@@ -1286,11 +1286,12 @@ async def test_heartbeat_waits_for_active_goal_operation(make_chain):
     )
     try:
         await asyncio.wait_for(goal_entered.wait(), 2)
-        await chain.heartbeat.scheduler._tick_once()
-        await _wait_heartbeat_state(chain, "queued")
+        decision = await chain.heartbeat.scheduler.trigger_run_now(chain.job.id)
+        assert decision["reason"] == "session_busy"
         assert not task.done()
         goal_release.set()
         await asyncio.wait_for(task, 2)
+        assert (await chain.heartbeat.scheduler.trigger_run_now(chain.job.id))["accepted"]
         assert (await _settle(chain)).run_state.last_run_status == "succeeded"
         states = {item.work_kind: item.state.value for item in _executions(chain)}
         assert states == {

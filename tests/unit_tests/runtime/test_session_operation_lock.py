@@ -320,6 +320,209 @@ async def test_closing_coordinator_releases_waiterless_round_reference(operation
 
 
 @pytest.mark.asyncio
+async def test_full_output_buffer_releases_lock_when_reader_closes(operation_session):
+    coordinator = RuntimeSessionCoordinator(stream_buffer_size=1)
+    sid = operation_session
+    await coordinator.register_session(sid, "web")
+    finished = asyncio.Event()
+
+    async def executor():
+        yield "first"
+        yield "last"
+        finished.set()
+
+    stream = coordinator.run_stream(sid, "full-buffer", SessionWorkKind.CHAT_STREAM, executor)
+    try:
+        assert await anext(stream) == "first"
+        await asyncio.wait_for(finished.wait(), 2)
+        await stream.aclose()
+        with acquire_operation("session", sid):
+            pass
+    finally:
+        await stream.aclose()
+        await coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_team_round_cleanup_releases_operation(operation_session):
+    from jiuwenswarm.agents.harness.team.team_manager import TeamManager
+    from jiuwenswarm.runtime.team_session_lifecycle import TeamSessionLifecycleAdapter
+
+    sid = operation_session
+    coordinator = RuntimeSessionCoordinator()
+    session = await coordinator.register_session(sid, "web")
+    manager = TeamManager()
+    TeamSessionLifecycleAdapter(coordinator, manager)
+    entered = asyncio.Event()
+
+    async def release_admission():
+        entered.set()
+        await asyncio.Event().wait()
+
+    manager.begin_round(sid, "team", generation=session.generation, release_admission=release_admission)
+    cleanup = asyncio.create_task(manager.release_round(sid, "team"))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        cleanup.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup
+        assert await manager.release_round(sid, "team") is False
+        with acquire_operation("session", sid):
+            pass
+    finally:
+        cleanup.cancel()
+        await asyncio.gather(cleanup, return_exceptions=True)
+        await coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_fresh_chat_releases_a_superseded_followup_question(operation_session):
+    sid = operation_session
+    coordinator = RuntimeSessionCoordinator()
+    await coordinator.register_session(sid, "web")
+
+    async def reply():
+        return "reply"
+
+    try:
+        await coordinator.run_unary(
+            sid, "chat", SessionWorkKind.CHAT_UNARY, reply,
+            interaction_ids=lambda _: frozenset({"first-question"}),
+        )
+        await coordinator.deliver_control(
+            sid, ("first-question",), reply,
+            interaction_ids=lambda _: frozenset({"followup"}),
+        )
+        with pytest.raises(SessionOperationBusyError):
+            acquire_operation("session", sid)
+        assert await asyncio.wait_for(
+            coordinator.run_unary(sid, "fresh", SessionWorkKind.CHAT_UNARY, reply), 2,
+        ) == "reply"
+        assert not coordinator.has_control_target(sid, "followup")
+        with acquire_operation("session", sid):
+            pass
+    finally:
+        await coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_goal_admission_waits_for_mailbox_without_holding_operation(operation_session, monkeypatch):
+    from jiuwenswarm.agents.harness.code.rails.heartbeat.execution import SessionRunAdmission
+    from jiuwenswarm.common.schema.agent import AgentRequest
+    from jiuwenswarm.common.schema.message import ReqMethod
+    from tests.unit_tests.runtime.test_runtime_service import FakeAgentManager
+
+    sid = operation_session
+    admission = SessionRunAdmission()
+    runtime = AgentRuntime(agent_manager=FakeAgentManager(), initializer=AsyncMock(), admission_controller=admission)
+    coordinator = runtime._session_coordinator
+    await coordinator.register_session(sid, "web")
+    await admission.begin_session_message(sid, "mailbox")
+    goal_waiting = asyncio.Event()
+    begin_user = admission.begin_user
+
+    async def observed_begin_user(session_id):
+        goal_waiting.set()
+        await begin_user(session_id)
+
+    monkeypatch.setattr(admission, "begin_user", observed_begin_user)
+    request = AgentRequest(
+        request_id="goal", session_id=sid, channel_id="web", user_id="test-user",
+        req_method=ReqMethod.COMMAND_GOAL, is_stream=False,
+        params={"mode": "agent.work.normal", "action": "resume"},
+    )
+
+    async def mailbox():
+        yield "delivered"
+
+    async def deliver():
+        try:
+            return [item async for item in coordinator.run_stream(sid, "mail", SessionWorkKind.SESSION_MESSAGE, mailbox)]
+        finally:
+            await admission.end_session_message(sid, "mailbox")
+
+    goal = asyncio.create_task(runtime.invoke(request, trigger_hook=False))
+    try:
+        await asyncio.wait_for(goal_waiting.wait(), 2)
+        assert await asyncio.wait_for(deliver(), 2) == ["delivered"]
+        await asyncio.wait_for(goal, 2)
+        assert not admission.is_user_active(sid)
+        with acquire_operation("session", sid):
+            pass
+    finally:
+        await admission.end_session_message(sid, "mailbox")
+        goal.cancel()
+        await asyncio.gather(goal, return_exceptions=True)
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("before", "after", "owner"), [
+    ("agent.work.normal", "team.work.normal", SessionWorkKind.TEAM_BACKGROUND),
+    ("team.work.normal", "agent.work.normal", SessionWorkKind.HEARTBEAT),
+])
+async def test_heartbeat_waits_for_mode_commit_then_runs_with_one_owner(
+    operation_session, monkeypatch, before, after, owner,
+):
+    from jiuwenswarm.common.schema.agent import AgentRequest
+    from jiuwenswarm.common.schema.message import ReqMethod
+    from tests.unit_tests.runtime.test_runtime_service import FakeAgentManager
+
+    sid = operation_session
+    sm.patch_session_metadata(sid, {"mode": before})
+    sm._METADATA_QUEUE.join()
+    runtime = AgentRuntime(agent_manager=FakeAgentManager(), initializer=AsyncMock())
+    await runtime.start()
+    resolving = asyncio.Event()
+    resolve_manager = runtime.resolve_manager
+    seen = []
+
+    async def observed_resolve_manager(request):
+        manager = await resolve_manager(request)
+        resolving.set()
+        return manager
+
+    async def run_executor(request, **kwargs):
+        with pytest.raises(SessionOperationBusyError):
+            acquire_operation("session", sid)
+        seen.append(request.params["mode"])
+        if False:
+            yield
+
+    monkeypatch.setattr(runtime, "resolve_manager", observed_resolve_manager)
+    monkeypatch.setattr(runtime, "_stream_started", run_executor)
+    request = AgentRequest(
+        request_id="heartbeat", session_id=sid, channel_id="web", user_id="test-user",
+        req_method=ReqMethod.CHAT_SEND, is_stream=True,
+        params={"mode": before, "query": "heartbeat", "automation": {"kind": "heartbeat"}},
+    )
+
+    async def execute():
+        return [event async for event in runtime.stream(request, trigger_hook=False, background=True)]
+
+    task = None
+    try:
+        with acquire_operation("session", sid):
+            task = asyncio.create_task(runtime.run_heartbeat(request, execute, timeout_seconds=2))
+            await asyncio.wait_for(resolving.wait(), 1)
+            assert not task.done() and not seen
+            sm.compare_and_set_session_mode(sid, after, before, channel_id="web", user_id="test-user")
+        await asyncio.wait_for(task, 3)
+        assert seen == [after]
+        snapshot = runtime._session_coordinator.snapshot_session(sid)
+        assert [execution.work_kind for execution in snapshot.executions if execution.state.value != "cancelled"] == [
+            owner,
+        ]
+        with acquire_operation("session", sid):
+            pass
+    finally:
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await runtime.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_public_chat_does_not_start_during_a_mode_switch(operation_session, monkeypatch, streaming):
     from jiuwenswarm.common.schema.agent import AgentRequest
